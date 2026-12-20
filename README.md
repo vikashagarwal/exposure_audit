@@ -13,25 +13,30 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE.txt)
 
 Lists the **open vulnerabilities your application is exposed to**: in every package it installs, every
-JavaScript or CSS library it loads, the Ruby and Node.js versions it runs on, and its own code. For each one it
-says **whether the app really uses the vulnerable part** or only has the package installed. It writes a
-report you can read, share or feed to CI.
+JavaScript or CSS library it loads, the Ruby and Node.js versions it runs on, the database, cache and web
+server images it runs in containers, and its own code. For each one it says **whether the app really uses the
+vulnerable part** or only has the package installed, and flags what attackers are **already exploiting** (CISA
+KEV, EPSS) and **malicious packages**. It writes a report you can read, share or feed to CI, plus a CycloneDX
+SBOM and VEX for other security tools.
 
 Why it exists: [AI is making vulnerabilities arrive faster](https://www.linkedin.com/feed/update/urn:li:activity:7540376365594808320/)
 (LinkedIn post).
 
 ```
 $ exposure_audit
-exposure_audit 0.1.0 — /srv/shop (working tree on main (4f2c9a1d0be))
-  1842 packages in 7 sources; scans: vendored_js, assets, osv, bundler_audit, npm_audit, runtimes, brakeman, exposure
-  Open findings: 9 (critical 0, high 0, moderate 8, low 1)
-  Really exposed: 3 · Probably exposed: 4 · Needs review: 0 · Installed only, safe: 2
+exposure_audit 0.3.0 — /srv/shop (working tree on main (4f2c9a1d0be))
+  1842 packages in 7 sources; scans: vendored_js, bundled_js, assets, osv, bundler_audit, npm_audit, runtimes, services, brakeman, exploits, exposure
+  Open findings: 11 (critical 0, high 0, moderate 10, low 1)
+  Really exposed: 3 · Probably exposed: 4 · Needs review: 2 · Installed only, safe: 2
+  Malicious packages: 0 · Known exploited (CISA KEV): 1
   Since the last run: 1 new, 1 fixed
+    CVE-2020-11023       MODERATE  jquery 3.4.1  KNOWN EXPLOITED
     CVE-2020-11022       MODERATE  jquery 3.4.1
     CVE-2019-8331        MODERATE  bootstrap 4.1.3  NEW
   Report: exposure-audit-report/index.html
 ```
 
+- [New in 0.3.0](#new-in-030)
 - [What it checks](#what-it-checks)
 - [Install](#install)
 - [Usage](#usage)
@@ -42,6 +47,23 @@ exposure_audit 0.1.0 — /srv/shop (working tree on main (4f2c9a1d0be))
 - [CI](#ci)
 - [Privacy: what leaves your machine](#privacy-what-leaves-your-machine)
 - [Limits](#limits)
+
+## New in 0.3.0
+
+- **Known exploited and EPSS** (`exploits` scan): findings on CISA's Known Exploited Vulnerabilities list are
+  marked KNOWN EXPLOITED and sorted first; every CVE gets its EPSS score.
+- **Malicious packages**: OSV.dev `MAL-` advisories are reported as critical and Really exposed.
+- **Server and base OS images** (`services` scan): PostgreSQL, MySQL, MariaDB, Redis, Elasticsearch, MongoDB,
+  Memcached, RabbitMQ, nginx, Debian, Ubuntu and Alpine images in Dockerfiles and compose files, checked for
+  end of support and, for exact versions, CVEs.
+- **SBOM and VEX**: `--format cyclonedx` and `--format vex` write CycloneDX 1.5 files.
+- **A clearer HTML report**: status banner, filters and search, Light / Dark theme, print layout.
+- **More accurate verdicts**: apps in a subfolder, comment lines, common words and look-alike namespaces
+  ([details](#is-the-app-really-exposed)).
+- **Faster**: a large app (52,000 files) scans in 41 s, against 55 s on 0.2.0.
+
+The new scans are on by default, so a project can show more findings than on 0.2.0. To keep 0.2.0's results,
+use `--skip exploits,services` or pin `"~> 0.2.0"`. Full list: [CHANGELOG.md](CHANGELOG.md).
 
 ## What it checks
 
@@ -108,6 +130,8 @@ group :development do
   gem "exposure_audit", require: false
 end
 ```
+
+To stay on one release line (new scans arrive in minor versions), pin it: `gem "exposure_audit", "~> 0.3.0"`.
 
 Or on its own, without touching the app:
 
@@ -259,6 +283,16 @@ finding gets one of four verdicts, with the reason and the lines of code behind 
 | **Needs review** | Cannot be told from the code | depends on configuration or how it is deployed; a server image in a Dockerfile or compose file (exposed only if production runs that image, not a managed service) |
 | **Installed only, safe** | It is installed, but the running app never loads it | only in the Gemfile's `development`/`test` groups or `devDependencies`; only pulled in by build, lint or test tools (webpack, eslint, babel, jest, rimraf, ...); only in a maintenance or CI script folder (`script/`, `bin/`, `.github/`, ...); a copied library that no layout, view, asset list or script refers to (the report suggests deleting it) |
 
+Where the code is looked for:
+
+- **Apps in a subfolder.** An app in `src/`, `web/` or `backend/` is read like one at the repository root: its
+  own code is searched next to its `Gemfile.lock`, and its `lib/`, `script/` and `bin/` count as server-side
+  code. "Runs on the server" is said only for those folders of a Ruby app.
+- **Comments don't count.** A line that is only a comment is never taken as the app calling the code.
+- **Common words don't count** (`public_send`, `Authorization`) when the advisory also names the library's own
+  code.
+- **Namespaces must match exactly.** `Signet::OAuth2::Client` does not count as `OAuth2::Client`.
+
 The verdict is a static reading of the code. It points you at what to look at first; it does not replace
 reading the advisory. A "Really exposed" finding with evidence lines is the place to start.
 
@@ -268,7 +302,7 @@ Written to `exposure-audit-report/` (configurable):
 
 | File | Contents |
 |---|---|
-| `index.html` | one self-contained page: summary cards, **what's new**, every finding, Brakeman warnings, runtimes, the sources read, and the full package list with a filter box |
+| `index.html` | one self-contained page: a status banner that says what to fix first, summary cards with a severity bar, **what's new**, every finding (with one-click filters for malicious, known exploited, each verdict, new, critical and high, and ignored, plus a search box), Brakeman warnings, runtimes, services and base images, the sources read, and the full package list with a filter box. A **Light / Dark** switch in the header (light by default; the choice is remembered in the browser), and a print layout |
 | `report.md` | the same, as Markdown (for a PR comment, a wiki or a ticket) |
 | `report.json` | everything, for scripts and dashboards |
 | `report.sarif` | with `--format sarif`: SARIF 2.1.0, one result per finding and file, for GitHub code scanning (`github/codeql-action/upload-sarif`); ignored findings are marked suppressed |
