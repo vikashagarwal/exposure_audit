@@ -1,11 +1,24 @@
 # exposure_audit
 
+[![test](https://github.com/vikashagarwal/exposure_audit/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/vikashagarwal/exposure_audit/actions/workflows/test.yml?query=branch%3Amain)
+[![Gem Version](https://img.shields.io/gem/v/exposure_audit)](https://rubygems.org/gems/exposure_audit)
+[![Downloads](https://img.shields.io/gem/dt/exposure_audit)](https://rubygems.org/gems/exposure_audit)
+[![Ruby](https://img.shields.io/badge/Ruby-2.3%20to%204.0-CC342D?logo=ruby&logoColor=white)](#every-ruby-version-23-to-40)
+[![Rails](https://img.shields.io/badge/Rails-2.3%20to%208.1-D30001?logo=rubyonrails&logoColor=white)](#every-rails-version-23-to-81)
+[![Node.js](https://img.shields.io/badge/Node.js-0.10%20to%2026-5FA04E?logo=nodedotjs&logoColor=white)](#every-nodejs-version-010-to-26)
+[![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey)](#macos-linux-and-windows)
+[![GitHub stars](https://img.shields.io/github/stars/vikashagarwal/exposure_audit)](https://github.com/vikashagarwal/exposure_audit/stargazers)
+[![GitHub forks](https://img.shields.io/github/forks/vikashagarwal/exposure_audit)](https://github.com/vikashagarwal/exposure_audit/forks)
+[![Open issues](https://img.shields.io/github/issues/vikashagarwal/exposure_audit)](https://github.com/vikashagarwal/exposure_audit/issues)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE.txt)
 
 Lists the **open vulnerabilities your application is exposed to**: in every package it installs, every
 JavaScript or CSS library it loads, the Ruby and Node.js versions it runs on, and its own code. For each one it
 says **whether the app really uses the vulnerable part** or only has the package installed. It writes a
 report you can read, share or feed to CI.
+
+Why it exists: [AI is making vulnerabilities arrive faster](https://www.linkedin.com/feed/update/urn:li:activity:7540376365594808320/)
+(LinkedIn post).
 
 ```
 $ exposure_audit
@@ -466,7 +479,9 @@ ruby -Ilib exe/exposure_audit scan path/to/app
 The tests use the sample Rails app in `test/fixtures/rails_assets` (import map, CDN tags, Sprockets asset gems).
 CI runs them on Ruby 2.3 to 4.0 (2.3 to 2.5 in the official `ruby` images, which need no bundle: minitest ships
 with Ruby), on Linux, macOS and Windows.
-Bug reports and pull requests are welcome.
+
+Bug reports and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). To report a security
+problem in exposure_audit itself, follow [SECURITY.md](SECURITY.md) instead of opening a public issue.
 
 ## License
 
