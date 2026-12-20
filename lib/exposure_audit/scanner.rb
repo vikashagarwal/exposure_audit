@@ -26,6 +26,7 @@ module ExposureAudit
 
     def initialize(root, config, ref: nil, log: nil)
       @source = Source.new(root, ref: ref)
+      @source.exclude = Array((config["paths"] || {})["exclude"])
       @config = config
       @log = log || ->(_msg) { }
     end
@@ -47,12 +48,21 @@ module ExposureAudit
       packages = manifests.flat_map(&:packages)
       @log.call("Read #{manifests.size} lockfiles/manifests: #{packages.size} packages")
 
+      js = []
       if @config.scan?(:vendored_js)
         js = VendoredJs.find(@source, @config)
         @log.call("Vendored JavaScript: #{js.size} library versions")
         manifests << Manifest.new(path: "(vendored JavaScript files)", kind: :vendored_js, packages: js, unpinned: [], error: nil) unless js.empty?
         packages.concat(js)
         scans["vendored_js"] = "#{js.size} library versions"
+      end
+
+      if @config.scan?(:bundled_js)
+        bundled = VendoredJs.find_in_bundles(@source, @config, js)
+        @log.call("JavaScript inside bundles and source maps: #{bundled.size} library versions")
+        manifests << Manifest.new(path: "(JavaScript inside bundles and source maps)", kind: :bundled_js, packages: bundled, unpinned: [], error: nil) unless bundled.empty?
+        packages.concat(bundled)
+        scans["bundled_js"] = "#{bundled.size} library versions"
       end
 
       if @config.scan?(:assets)
@@ -75,8 +85,9 @@ module ExposureAudit
         end
       end
 
-      if @config.scan?(:vendored_js)
-        packages.select { |p| p.origin == :vendored_js && VendoredJs::NOT_IN_OSV[p.name] }.each do |p|
+      copied = %i[vendored_js bundled_js]
+      if @config.scan?(:vendored_js) || @config.scan?(:bundled_js)
+        packages.select { |p| copied.include?(p.origin) && VendoredJs::NOT_IN_OSV[p.name] }.uniq(&:key).each do |p|
           begin
             others = []
             findings.concat(Runtimes.nvd_package_findings(p, VendoredJs::NOT_IN_OSV[p.name], log: @log, others: others))
@@ -88,7 +99,7 @@ module ExposureAudit
             notes << "NVD lookup for #{p.name} #{p.version} failed: #{e.message}"
           end
         end
-        packages.select { |p| p.origin == :vendored_js && VendoredJs::UNMAINTAINED[p.name] }.uniq(&:key).each do |p|
+        packages.select { |p| copied.include?(p.origin) && VendoredJs::UNMAINTAINED[p.name] }.uniq(&:key).each do |p|
           notes << "#{p.name} #{p.version} (#{p.lockfile}) is no longer maintained: its last release was #{VendoredJs::UNMAINTAINED[p.name]}, " \
                    "so no fix will come for new advisories. Plan to replace it."
         end
@@ -157,7 +168,8 @@ module ExposureAudit
         when :gemfile_lock then @config.scan?(:gems)
         when :gemspec then @config.scan?(:vendored_gems)
         when :npm, :yarn, :pnpm then @config.scan?(:npm)
-        when :requirements, :poetry, :pipfile then @config.scan?(:python)
+        when :requirements, :poetry, :pipfile, :uv then @config.scan?(:python)
+        when :github_actions then @config.scan?(:github_actions)
         else true
         end
       end

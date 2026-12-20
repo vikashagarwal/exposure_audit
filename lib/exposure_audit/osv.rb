@@ -8,26 +8,31 @@ module ExposureAudit
     VULN_URL = "https://api.osv.dev/v1/vulns/"
     BATCH_SIZE = 500
     # The ecosystems this gem sends to OSV.dev; packages listed under any other are never sent.
-    ECOSYSTEMS = %w[RubyGems npm PyPI].freeze
+    ECOSYSTEMS = ["RubyGems", "npm", "PyPI", "GitHub Actions"].freeze
+    # Requests to OSV.dev at the same time.
+    THREADS = 4
 
     module_function
 
     def scan(packages, log: nil)
       unique = packages.uniq(&:key)
       ids_for = Hash.new { |h, k| h[k] = [] }
-      unique.each_slice(BATCH_SIZE).with_index do |slice, i|
-        log&.call("OSV.dev: batch #{i + 1} of #{(unique.size / BATCH_SIZE.to_f).ceil} (#{slice.size} packages)")
+      slices = unique.each_slice(BATCH_SIZE).to_a
+      log&.call("OSV.dev: #{unique.size} packages in #{slices.size} batches")
+      # The batches go out a few at a time; their answers are read in order, so the result is the same.
+      answers = Compat.parallel_map(slices, THREADS) do |slice|
         queries = slice.map { |p| { package: { name: p.name, ecosystem: p.ecosystem }, version: p.version } }
         res = Http.post_json(BATCH_URL, { queries: queries }) || {}
-        Array(res["results"]).each_with_index do |r, j|
+        Array(res["results"]).each_with_index.map do |r, j|
           ids = Array(r["vulns"]).map { |v| v["id"] }
           ids.concat(query_rest(slice[j], r["next_page_token"])) if r["next_page_token"]
-          ids_for[slice[j].key].concat(ids) unless ids.empty?
+          [slice[j].key, ids]
         end
       end
+      answers.each { |list| list.each { |key, ids| ids_for[key].concat(ids) unless ids.empty? } }
       all_ids = ids_for.values.flatten.uniq
       log&.call("OSV.dev: #{all_ids.size} advisories for #{ids_for.size} package versions; reading details")
-      details = all_ids.map { |id| [id, Http.get_json(VULN_URL + id, cache_ttl: 86_400)] }.to_h
+      details = all_ids.zip(Compat.parallel_map(all_ids, THREADS) { |id| Http.get_json(VULN_URL + id, cache_ttl: 86_400) }).to_h
       by_key = packages.group_by(&:key)
       ids_for.flat_map do |key, ids|
         ids.uniq.map do |id|
@@ -74,7 +79,9 @@ module ExposureAudit
       v3 = Array(vuln["severity"]).find { |s| s["type"].to_s.start_with?("CVSS_V3") }
       vector = v3 && v3["score"]
       score = Cvss.score(vector)
-      label = Cvss.rating(score).to_s if label.empty? && score
+      # GitHub's own rating can sit below the CVSS score's (7.2 rated "moderate"): report the higher one.
+      rated = Cvss.rating(score)
+      label = rated if rated && rated != "NONE" && (label.empty? || SEVERITY_ORDER.fetch(rated, 4) < SEVERITY_ORDER.fetch(label, 4))
       label = "UNRATED" if label.empty? || label == "NONE"
       [label, score, vector || Array(vuln["severity"]).first&.dig("score")]
     end

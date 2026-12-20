@@ -312,40 +312,52 @@ module ExposureAudit
                     "the npm lockfiles were checked through OSV.dev only."]
       end
 
-      locks.each do |m|
-        text = source.read(m.path).to_s
-        lock_version = (JSON.parse(text)["lockfileVersion"].to_i rescue 0)
-        if major == 6 && lock_version >= 3
-          errors << "npm audit on #{m.path}: npm 6 cannot read lockfileVersion #{lock_version} (written by npm 9 or newer); checked through OSV.dev only"
-          next
-        end
-
-        Dir.mktmpdir("exposure_audit_npm") do |dir|
-          dir_of = File.dirname(m.path)
-          pj = source.read(dir_of == "." ? "package.json" : File.join(dir_of, "package.json"))
-          File.write(File.join(dir, "package.json"), pj || "{}")
-          File.write(File.join(dir, File.basename(m.path)), text)
-          cmd = [npm, "audit", "--json", "--package-lock-only"]
-          # npm 7 renamed --production to --omit=dev.
-          cmd << (major == 6 ? "--production" : "--omit=dev") if config["npm_audit"]["omit_dev"]
-          log&.call("npm audit: #{m.path}")
-          out, err, st = run(cmd, chdir: dir, timeout: timeout)
-          next errors << "npm audit on #{m.path} timed out" if st == :timeout
-
-          data = begin
-            JSON.parse(out)
-          rescue JSON::ParserError
-            errors << "npm audit on #{m.path}: #{(err.empty? ? out : err).strip.lines.last.to_s[0, 200]}"
-            next
-          end
-          next errors << "npm audit on #{m.path}: #{data.dig('error', 'summary') || data['error']}"[0, 250] if data["error"]
-
-          findings.concat(data["advisories"] ? npm6_findings(data, m) : npm_findings(data, m))
-        end
+      # A few lockfiles at a time (npm audit mostly waits on the registry); results are kept in lockfile order.
+      runs = Compat.parallel_map(locks, 4) do |m|
+        found = []
+        errs = []
+        npm_audit_one(source, m, npm, major, config, timeout, found, errs, log)
+        [found, errs]
+      end
+      runs.each do |found, errs|
+        findings.concat(found)
+        errors.concat(errs)
       end
       errors << "npm audit only reads package-lock.json; #{skipped} yarn/pnpm/bun lockfile(s) were checked through OSV.dev only" if skipped.positive?
       log&.call("npm audit: #{findings.size} advisories")
       [findings, errors.empty? ? nil : errors.join("; ")]
+    end
+
+    def npm_audit_one(source, m, npm, major, config, timeout, findings, errors, log)
+      text = source.read(m.path).to_s
+      lock_version = (JSON.parse(text)["lockfileVersion"].to_i rescue 0)
+      if major == 6 && lock_version >= 3
+        errors << "npm audit on #{m.path}: npm 6 cannot read lockfileVersion #{lock_version} (written by npm 9 or newer); checked through OSV.dev only"
+        return
+      end
+
+      Dir.mktmpdir("exposure_audit_npm") do |dir|
+        dir_of = File.dirname(m.path)
+        pj = source.read(dir_of == "." ? "package.json" : File.join(dir_of, "package.json"))
+        File.write(File.join(dir, "package.json"), pj || "{}")
+        File.write(File.join(dir, File.basename(m.path)), text)
+        cmd = [npm, "audit", "--json", "--package-lock-only"]
+        # npm 7 renamed --production to --omit=dev.
+        cmd << (major == 6 ? "--production" : "--omit=dev") if config["npm_audit"]["omit_dev"]
+        log&.call("npm audit: #{m.path}")
+        out, err, st = run(cmd, chdir: dir, timeout: timeout)
+        next errors << "npm audit on #{m.path} timed out" if st == :timeout
+
+        data = begin
+          JSON.parse(out)
+        rescue JSON::ParserError
+          errors << "npm audit on #{m.path}: #{(err.empty? ? out : err).strip.lines.last.to_s[0, 200]}"
+          next
+        end
+        next errors << "npm audit on #{m.path}: #{data.dig('error', 'summary') || data['error']}"[0, 250] if data["error"]
+
+        findings.concat(data["advisories"] ? npm6_findings(data, m) : npm_findings(data, m))
+      end
     end
 
     # "10.9.2" for the npm at this path, nil when it does not answer.

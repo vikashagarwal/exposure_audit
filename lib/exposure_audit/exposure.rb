@@ -18,6 +18,12 @@ module ExposureAudit
                          document.write eval JSON.parse toString valueOf undefined function hasOwnProperty].freeze
     # Files that are themselves a library copy or a built bundle, not code the app's developers wrote.
     LIBRARY_FILE = %r{(\A|/)(vendor|node_modules|dist|build|public/packs|public/assets|archive|plugins|libs?/js|libs|third[-_]?party|spec|test|__tests__)/|[.-]min\.js\z|\.bundle\.|\.chunk\.|\.map\z}.freeze
+    # The same folders and files as git pathspec globs, so the search for advisory-named code never reads
+    # them (LIBRARY_FILE and TOOLING_DIR still decide; these only skip files those would throw away).
+    SKIP_FOR_NAMED = (%w[vendor node_modules dist build archive plugins lib/js libs third-party third_party thirdparty
+                         spec test tests __tests__ script scripts bin tool tools ops deploy .claude .github .circleci
+                         doc docs e2e cypress playwright].map { |d| "**/#{d}/**" } +
+                      %w[public/packs/** public/assets/** **/*.min.js **/*-min.js **/*.bundle.* **/*.chunk.* **/*.map]).freeze
 
     def initialize(source, manifests)
       @source = source
@@ -59,28 +65,31 @@ module ExposureAudit
         return base if symbols.empty?
 
         ruby = finding.affects.any? { |a| a[:ecosystem] == "RubyGems" }
-        hits = symbols.flat_map do |sym|
+        # [symbol, regex, the plain text every match holds]
+        wanted = symbols.map do |sym|
           # The whole name (`_.flatten`, `jQuery.globalEval`); the last part alone only when it is long and
           # distinctive (`drilldown.breadcrumbs` set as an option is written `breadcrumbs:`).
           last = sym.split(/\.|#|::/).last.to_s
-          pattern = if sym.include?("::") || ruby
-            "(^|[^A-Za-z0-9_$])#{Regexp.escape(sym.sub('#', '.'))}([^A-Za-z0-9_$]|$)"
+          if sym.include?("::") || ruby
+            [sym, "(^|[^A-Za-z0-9_$])#{Regexp.escape(sym.sub('#', '.'))}([^A-Za-z0-9_$]|$)", sym.sub("#", ".")]
           elsif sym =~ /\A[A-Z_$]/ && sym.include?(".")
             # a call: jQuery.extend(...), _.flatten(...)
-            "(^|[^A-Za-z0-9_$.])#{Regexp.escape(sym)}[[:space:]]*\\("
+            [sym, "(^|[^A-Za-z0-9_$.])#{Regexp.escape(sym)}[[:space:]]*\\(", sym]
           elsif last.length >= 6
             # an option: drilldown.breadcrumbs / closeText -> `breadcrumbs:` / `closeText:` in an object
-            "(^|[^A-Za-z0-9_$])['\"]?#{Regexp.escape(last)}['\"]?[[:space:]]*:"
+            [sym, "(^|[^A-Za-z0-9_$])['\"]?#{Regexp.escape(last)}['\"]?[[:space:]]*:", last]
           end
-          next [] unless pattern
-
-          vendored = finding.affects.any? { |a| a[:origin] == :vendored_js }
-          dirs = if ruby then %w[app lib config]
-          elsif vendored then ["."]
-          else finding.affects.map { |a| File.dirname(a[:lockfile].to_s) }.uniq
-          end
-          globs = ruby ? ["*.rb", "*.erb", "*.rake"] : SOURCE_GLOBS_JS
-          @source.grep(pattern, dirs: dirs, globs: globs, limit: 80)
+        end.compact
+        vendored = finding.affects.any? { |a| %i[vendored_js bundled_js].include?(a[:origin]) }
+        dirs = if ruby then %w[app lib config]
+        elsif vendored then ["."]
+        else finding.affects.map { |a| File.dirname(a[:lockfile].to_s) }.uniq
+        end
+        globs = ruby ? ["*.rb", "*.erb", "*.rake"] : SOURCE_GLOBS_JS
+        # One plain-text search for all the names, then each name's regex on the lines it found.
+        needles = wanted.map(&:last).uniq.sort
+        hits = wanted.flat_map do |sym, pattern, needle|
+          @source.grep_within(needles, pattern, dirs: dirs, globs: globs, limit: 80, exclude: SKIP_FOR_NAMED, needle: needle)
                  .reject { |path, _, _| path =~ LIBRARY_FILE || path =~ TOOLING_DIR || library_copy?(path) }
                  .first(3)
                  .map { |h| h + [sym] }
@@ -117,6 +126,9 @@ module ExposureAudit
       def assess_one(affect)
         case affect[:origin]
         when :vendored_js then vendored_js(affect)
+        when :bundled_js then bundled_js(affect)
+        when :github_action
+          { verdict: "Needs review", reason: "Runs in CI (#{affect[:lockfile]}), not in the app. A vulnerable action can leak the workflow's secrets and tokens, so check whether the advisory's part is used.", evidence: [] }
         when :importmap then importmap(affect)
         when :cdn then cdn(affect)
         when :asset_gem then asset_gem(affect)
@@ -226,6 +238,18 @@ module ExposureAudit
         end
       end
 
+      # A library compiled into a built bundle (found by its banner inside the bundle or its source map).
+      def bundled_js(a)
+        files = a[:note].to_s.sub(/\Afound in /, "").sub(/ \(and more\)\z/, "").split(", ")
+        what = "#{a[:package]} #{a[:version]}"
+        refs = files.flat_map { |f| file_references(f) + include_references(f) }.uniq.first(4)
+        if refs.empty?
+          { verdict: "Needs review", reason: "#{what} is compiled into #{files.first(2).join(', ')}. No view or script names that file, so check whether the build's own loader serves it or whether it is unused.", evidence: [] }
+        else
+          { verdict: "Likely", reason: "#{what} is compiled into #{files.first(2).join(', ')}, which #{refs.map { |p, l, _| "#{p}:#{l}" }.first(2).join(', ')} loads, so it ships to browsers.", evidence: refs }
+        end
+      end
+
       # Rails 2.x without Bundler: RAILS_GEM_VERSION and config.gem in config/environment.rb load at boot.
       def rails2_config(a)
         note = a[:note].to_s
@@ -283,7 +307,8 @@ module ExposureAudit
         @ref_cache ||= {}
         dir = File.dirname(path)
         parent = File.basename(dir)
-        @ref_cache[path] ||= @source.grep("(^|[/'\"= ])#{Regexp.escape(key)}([._-]min)?(_[0-9\#{}A-Za-z_]*)?([.-]min)?\\.js", dirs: ["."], globs: REF_GLOBS, limit: 200)
+        # One search for every line that names a .js file, shared by all the copies; each name is matched in Ruby.
+        @ref_cache[path] ||= @source.grep_within("\\.js", "(^|[/'\"= ])#{Regexp.escape(key)}([._-]min)?(_[0-9\#{}A-Za-z_]*)?([.-]min)?\\.js", dirs: ["."], globs: REF_GLOBS, limit: 200, needle: key)
                                     .reject { |p, _, t| p == path || t =~ %r{\A\s*(#|//|\*|<!--|/\*)} || p =~ %r{(\A|/)(node_modules|spec|test|\.claude|docs?)/|\.map\z} }
                                     .select { |p, _, t| t.include?("#{parent}/") || File.dirname(p) == dir }
                                     .first(4)
@@ -301,7 +326,7 @@ module ExposureAudit
         @include_cache ||= {}
         @include_cache[path] ||= begin
           k = Regexp.escape(key)
-          hits = @source.grep("(javascript_include_tag|=\\s*require).*['\" /(]#{k}(\\.js)?(['\" ,)]|$)", dirs: ["."], globs: REF_GLOBS, limit: 50)
+          hits = @source.grep_within("javascript_include_tag|=\\s*require", "(javascript_include_tag|=\\s*require).*['\" /(]#{k}(\\.js)?(['\" ,)]|$)", dirs: ["."], globs: REF_GLOBS, limit: 50, needle: key)
                         .reject { |p, _, _| p == path || p =~ %r{(\A|/)(node_modules|spec|test|\.claude|docs?)/} }
           if path =~ %r{(\A|/)public/javascripts/[^/]+\z}
             kind = RAILS_DEFAULT_JS.include?(key) ? "(defaults|all)" : "all"

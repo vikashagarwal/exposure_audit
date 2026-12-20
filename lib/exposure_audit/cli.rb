@@ -78,7 +78,7 @@ module ExposureAudit
           p.on("--ref REF", "Scan a git ref (e.g. origin/main) without checking it out") { |v| o[:ref] = v }
           p.on("--config FILE", "Settings file (default: PATH/#{Config::FILE_NAME})") { |v| o[:config] = v }
           p.on("-o", "--output DIR", "Report folder (default: report.output from the config)") { |v| o[:output] = v }
-          p.on("-f", "--format LIST", Array, "Report formats: html,md,json") { |v| o[:formats] = v }
+          p.on("-f", "--format LIST", Array, "Report formats: html,md,json,sarif") { |v| o[:formats] = v }
           p.on("--skip LIST", Array, "Turn scans off: #{Config::SCANS.join(',')}") { |v| o[:skip] = v }
           p.on("--only LIST", Array, "Run only these scans") { |v| o[:only] = v }
           p.on("--fail-on SEVERITY", Config::SEVERITIES, "Exit 1 at or above: #{Config::SEVERITIES.join('|')}") { |v| o[:fail_on] = v }
@@ -120,7 +120,12 @@ module ExposureAudit
         end
         Array(o[:skip]).each { |s| config.disable(s) }
         config.data["report"]["output"] = o[:output] if o[:output]
-        config.data["report"]["formats"] = o[:formats] if o[:formats]
+        if o[:formats]
+          bad = o[:formats] - Config::FORMATS
+          raise Error, "unknown report format(s): #{bad.join(', ')} (#{Config::FORMATS.join(', ')})" if bad.any?
+
+          config.data["report"]["formats"] = o[:formats]
+        end
         config.data["fail_on"] = o[:fail_on] if o[:fail_on]
         config.data["brakeman"]["json_file"] = o[:brakeman_json] if o[:brakeman_json]
         config.data["runtimes"]["ruby"] = o[:ruby] if o[:ruby]

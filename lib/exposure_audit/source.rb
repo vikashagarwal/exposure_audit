@@ -10,10 +10,27 @@ module ExposureAudit
     SKIP_DIRS = %w[node_modules .git tmp log coverage .bundle].freeze
 
     attr_reader :root, :ref
+    # Globs (paths.exclude) that every search leaves out, as Config#excluded? reads them.
+    attr_reader :exclude
+
+    # Whether a path matches one exclude glob: "dir/**" (or "**/dir/**") is everything under a folder that
+    # matches; others are globs ("**/fixtures/*.lock").
+    def self.glob_match?(glob, path)
+      g = glob.to_s
+      flags = File::FNM_PATHNAME | File::FNM_EXTGLOB
+      return true if File.fnmatch(g, path, flags)
+      return false unless g.end_with?("/**")
+
+      base = g[0..-4]
+      parts = path.split("/")[0..-2]
+      (1..parts.size).any? { |n| File.fnmatch(base, parts.first(n).join("/"), flags) }
+    end
 
     def initialize(root, ref: nil)
       @root = File.expand_path(root)
       @ref = ref
+      @exclude = []
+      @grep_cache = {}
       # A git checkout only when the folder is the repository's top level: a project copied inside another
       # repo (a fixture, a monorepo's vendored app) is read from disk.
       @git = begin
@@ -120,16 +137,55 @@ module ExposureAudit
       out
     end
 
+    def exclude=(globs)
+      @exclude = Array(globs).map(&:to_s).reject(&:empty?)
+      @grep_cache = {}
+    end
+
     # Lines matching an extended regex in the given directories (relative), as [path, line_no, text].
-    # Uses git grep when it can (fast on big repos), a Ruby search otherwise.
+    # Uses git grep when it can (fast on big repos), a Ruby search otherwise. The same search is run once
+    # per scan: later calls get the saved answer.
     # only_matching: return just the matched text (git grep -o), for long minified lines.
-    def grep(regex, dirs: ["."], globs: nil, limit: 20, only_matching: false)
-      dirs = dirs.map { |d| d.sub(%r{\A\./?}, "") }.map { |d| d.empty? ? "." : d }
-      hits = @git ? git_grep(regex, dirs, globs, only_matching) : ruby_grep(regex, dirs, globs, only_matching)
-      hits.reject { |path, _, _| path.split("/").any? { |part| SKIP_DIRS.include?(part) } }.first(limit)
+    # exclude: extra globs to leave out (git pathspec globs, e.g. "**/spec/**"); a speed-up only, so pass
+    # paths the caller would throw away anyway. limit: nil returns every hit.
+    def grep(regex, dirs: ["."], globs: nil, limit: 20, only_matching: false, exclude: nil)
+      hits = all_hits(regex, dirs, globs, only_matching, Array(exclude))
+      hits = hits.first(limit) if limit
+      only_matching ? hits : hits.map { |p, n, t| [p, n, t[0, 200]] }
+    end
+
+    # Like grep, for many searches over the same files: one search for `prefilter` (which every wanted line
+    # also matches: a regex such as "\.js", or an Array of plain strings, any of which a line holds), then
+    # `regex` checked in Ruby on those lines. Returns what grep(regex, ...) would. needle: a plain string
+    # every match contains, checked before the regex (much faster on long minified lines).
+    def grep_within(prefilter, regex, dirs: ["."], globs: nil, limit: 20, exclude: nil, needle: nil)
+      re = Regexp.new(regex)
+      out = []
+      all_hits(prefilter, dirs, globs, false, Array(exclude), nil).each do |hit|
+        next if needle && !hit[2].include?(needle)
+        next unless hit[2] =~ re
+
+        out << [hit[0], hit[1], hit[2][0, 200]]
+        break if limit && out.size >= limit
+      end
+      out
     end
 
     private
+      # regex: an extended regex, or an Array of plain strings (any of them). cap: the most hits a Ruby
+      # search collects (git grep has none).
+      def all_hits(regex, dirs, globs, only_matching, exclude, cap = 5000)
+        dirs = dirs.map { |d| d.sub(%r{\A\./?}, "") }.map { |d| d.empty? ? "." : d }
+        key = [regex, dirs, globs, only_matching, exclude, cap]
+        @grep_cache[key] ||= begin
+          skip = @exclude + exclude
+          hits = @git ? git_grep(regex, dirs, globs, only_matching, skip) : ruby_grep(regex, dirs, globs, only_matching, skip, cap)
+          hits.reject do |path, _, _|
+            path.split("/").any? { |part| SKIP_DIRS.include?(part) } || @exclude.any? { |g| Source.glob_match?(g, path) }
+          end
+        end
+      end
+
       def walk
         out = []
         Find.find(@root) do |full|
@@ -150,12 +206,17 @@ module ExposureAudit
              .gsub("\\w", "[[:alnum:]_]").gsub("\\b", "").gsub("*?", "*").gsub("+?", "+").gsub("??", "?")
       end
 
-      def git_grep(regex, dirs, globs, only_matching)
-        ruby_re = Regexp.new(regex)
-        args = ["git", "-C", @root, "grep", "-n", "-I", "-E", "--no-color"]
+      def git_grep(regex, dirs, globs, only_matching, skip)
+        fixed = regex.is_a?(Array)
+        ruby_re = fixed ? Regexp.union(regex) : Regexp.new(regex)
+        args = ["git", "-C", @root, "grep", "-n", "-I", fixed ? "-F" : "-E", "--no-color"]
         args << "-o" if only_matching
         args << "--untracked" unless @ref
-        args.concat(["-e", Source.posix(regex)])
+        if fixed
+          regex.each { |r| args.concat(["-e", r]) }
+        else
+          args.concat(["-e", Source.posix(regex)])
+        end
         args << @ref if @ref
         args << "--"
         specs = dirs.flat_map do |d|
@@ -163,6 +224,8 @@ module ExposureAudit
         end
         args.concat(specs)
         args << ":(exclude,glob)**/node_modules/**"
+        # Only globs: a plain name would leave out a whole folder, where paths.exclude means that one path.
+        skip.each { |g| args << ":(exclude,glob)#{g}" if g.include?("*") }
         out, = Open3.capture2(*args)
         out.force_encoding("UTF-8").scrub.each_line.map do |line|
           line = line.sub(/\A#{Regexp.escape(@ref)}:/, "") if @ref
@@ -170,16 +233,17 @@ module ExposureAudit
           text = text.to_s.strip.force_encoding("UTF-8").scrub
           next if !only_matching && text !~ ruby_re
 
-          [path, no.to_i, only_matching ? text : text[0, 200]]
+          [path, no.to_i, text]
         end.compact
       end
 
-      def ruby_grep(regex, dirs, globs, only_matching)
-        re = Regexp.new(regex)
+      def ruby_grep(regex, dirs, globs, only_matching, skip, cap = 5000)
+        re = regex.is_a?(Array) ? Regexp.union(regex) : Regexp.new(regex)
         out = []
         files.each do |f|
           next unless dirs.include?(".") || dirs.any? { |d| f.start_with?("#{d}/") }
           next if globs && globs.none? { |g| File.fnmatch(g, File.basename(f), File::FNM_EXTGLOB) }
+          next if skip.any? { |g| Source.glob_match?(g, f) }
           text = read(f) or next
           next unless text.valid_encoding?
           text.each_line.with_index(1) do |l, i|
@@ -188,10 +252,10 @@ module ExposureAudit
             if only_matching
               l.scan(re) { out << [f, i, Regexp.last_match(0)] }
             elsif l =~ re
-              out << [f, i, l.strip[0, 200]]
+              out << [f, i, l.strip]
             end
           end
-          break if out.size > 5000
+          break if cap && out.size > cap
         end
         out
       end

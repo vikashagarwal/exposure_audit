@@ -9,7 +9,9 @@ module ExposureAudit
   class Config
     FILE_NAME = ".exposure_audit.yml"
 
-    SCANS = %w[gems npm python vendored_gems vendored_js assets runtimes bundler_audit npm_audit exposure brakeman].freeze
+    SCANS = %w[gems npm python vendored_gems vendored_js bundled_js assets github_actions runtimes bundler_audit npm_audit
+               exposure brakeman].freeze
+    FORMATS = %w[html md json sarif].freeze
     SEVERITIES = %w[none low moderate high critical].freeze
 
     TEMPLATE = <<~YAML
@@ -22,8 +24,11 @@ module ExposureAudit
         python: true          # requirements*.txt (pinned lines), poetry.lock, Pipfile.lock
         vendored_gems: true   # gems copied under vendor/ and gemspec dependencies pinned to one version
         vendored_js: true     # JavaScript libraries copied into the project (jQuery, Bootstrap, CKEditor, ...)
+        bundled_js: true      # libraries inside built bundles and concatenated files (their license banners, read
+                              # whole) and inside source maps (*.js.map): a few seconds on a large app
         assets: true          # Rails asset pipelines without a lockfile: import maps (config/importmap.rb),
                               # CDN <script>/<link> tags, and JS/CSS inside asset gems (jquery-rails, bootstrap, ...)
+        github_actions: true  # `uses: owner/repo@v1.2.3` in .github/workflows against OSV.dev's GitHub Actions advisories
         runtimes: true        # pinned Ruby and Node.js versions against NVD, plus end-of-life dates
         bundler_audit: true   # `bundle-audit check --update` on every Gemfile.lock (bundled with this gem)
         npm_audit: true       # `npm audit --package-lock-only` on every package-lock.json (needs npm on PATH)
@@ -62,7 +67,7 @@ module ExposureAudit
       #    until: 2027-03-31   # optional; after this date it counts again
 
       report:
-        formats: [html, md, json]
+        formats: [html, md, json]       # also: sarif (for GitHub code scanning)
         output: exposure-audit-report   # directory, relative to the project root
         full_package_list: true         # list every package checked, not only the vulnerable ones
         recent_days: 30                 # "newly published": advisories published in the last N days
@@ -157,11 +162,8 @@ module ExposureAudit
     end
 
     def excluded?(path)
-      Array(@data.dig("paths", "exclude")).any? do |g|
-        g = g.to_s
-        # "dir/**" means everything under dir; other patterns are globs ("**/fixtures/*.lock").
-        (g.end_with?("/**") && path.start_with?(g[0..-3])) || File.fnmatch(g, path, File::FNM_PATHNAME | File::FNM_EXTGLOB)
-      end
+      # "dir/**" means everything under dir; other patterns are globs ("**/fixtures/*.lock").
+      Array(@data.dig("paths", "exclude")).any? { |g| Source.glob_match?(g, path) }
     end
 
     private
@@ -170,8 +172,8 @@ module ExposureAudit
         raise Error, "unknown scan(s) in config: #{unknown.join(', ')} (known: #{SCANS.join(', ')})" if unknown.any?
         raise Error, "fail_on must be one of #{SEVERITIES.join(', ')}" unless SEVERITIES.include?(fail_on)
 
-        bad = Array(@data.dig("report", "formats")) - %w[html md json]
-        raise Error, "unknown report format(s): #{bad.join(', ')} (html, md, json)" if bad.any?
+        bad = Array(@data.dig("report", "formats")).map(&:to_s) - FORMATS
+        raise Error, "unknown report format(s): #{bad.join(', ')} (#{FORMATS.join(', ')})" if bad.any?
       end
 
       def deep_merge(base, over)

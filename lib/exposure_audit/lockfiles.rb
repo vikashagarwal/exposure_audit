@@ -24,6 +24,8 @@ module ExposureAudit
       requirements: /(\A|\/)requirements[^\/]*\.txt\z/,
       poetry: /(\A|\/)poetry\.lock\z/,
       pipfile: /(\A|\/)Pipfile\.lock\z/,
+      uv: /(\A|\/)uv\.lock\z/,
+      github_actions: %r{(\A|/)\.github/workflows/[^/]+\.ya?ml\z|(\A|/)action\.ya?ml\z},
       rails2_environment: %r{(\A|/)config/environment\.rb\z},
       vendored_rails: %r{(\A|/)vendor/rails/(actionpack|activerecord|activesupport|actionmailer|activeresource|railties)/lib/[^/]+/version\.rb\z},
       unpacked_gem: %r{(\A|/)vendor/gems/[^/]+/\.specification\z}
@@ -422,6 +424,68 @@ module ExposureAudit
                     dev: cat == "dev", parents: [], origin: :lockfile)
       end.compact
       Manifest.new(path: path, kind: :poetry, packages: packages, unpinned: [], error: nil)
+    end
+
+    # uv.lock (TOML): one [[package]] table per package. The project itself (source = virtual/editable) is
+    # left out; its dependencies are the direct ones, and those only in its dev-dependencies count as dev.
+    def parse_uv(text, path, _source)
+      blocks = text.split(/^\[\[package\]\]\s*$/).drop(1)
+      deps_in = lambda do |block, header|
+        part = block[/^#{Regexp.escape(header)}\s*=\s*\[(.*?)^\]/m, 1].to_s
+        part.scan(/{\s*name\s*=\s*"([^"]+)"/).flatten
+      end
+      roots = []
+      packages = []
+      parents = Hash.new { |h, k| h[k] = [] }
+      blocks.each do |block|
+        name = block[/^name\s*=\s*"([^"]+)"/, 1]
+        version = block[/^version\s*=\s*"([^"]+)"/, 1]
+        next unless name
+
+        main = deps_in.call(block, "dependencies")
+        main.each { |d| parents[d.downcase] << name }
+        if block =~ /^source\s*=\s*{\s*(virtual|editable)\s*=/
+          dev_part = block.split(/^\[package\.dev-dependencies\]\s*$/, 2)[1].to_s.split(/^\[/, 2).first.to_s
+          roots << { main: main, dev: dev_part.scan(/{\s*name\s*=\s*"([^"]+)"/).flatten }
+          next
+        end
+        packages << [name, version] if version
+      end
+      main_names = roots.flat_map { |r| r[:main] }.map(&:downcase)
+      dev_names = roots.flat_map { |r| r[:dev] }.map(&:downcase) - main_names
+      list = packages.map do |name, version|
+        key = name.downcase
+        Package.new(name: name, version: version, ecosystem: "PyPI", lockfile: path,
+                    direct: main_names.include?(key) || dev_names.include?(key),
+                    dev: dev_names.include?(key) ? true : nil, parents: parents[key].uniq, origin: :lockfile)
+      end
+      Manifest.new(path: path, kind: :uv, packages: list, unpinned: [], error: nil)
+    end
+
+    # GitHub Actions workflows and composite actions: every `uses: owner/repo@ref`. An exact version tag
+    # (v4.1.7) is checked against OSV.dev's "GitHub Actions" advisories; a moving tag (v4, main) is listed
+    # as not pinned; a commit SHA cannot be matched to a version and is left out. Local (./) and docker://
+    # steps are skipped.
+    def parse_github_actions(text, path, _source)
+      packages = []
+      unpinned = []
+      text.scan(/^\s*-?\s*uses:\s*["']?([^\s"'#]+)/).flatten.uniq.each do |ref|
+        next if ref.start_with?("./", "docker://")
+
+        action, version = ref.split("@", 2)
+        next unless version && action =~ %r{\A[\w.-]+/[\w.-]+}
+
+        name = action.split("/").first(2).join("/")
+        if version =~ /\A[0-9a-f]{40}\z/
+          next
+        elsif version =~ /\Av?(\d+\.\d+\.\d+)\z/
+          packages << Package.new(name: name, version: Regexp.last_match(1), ecosystem: "GitHub Actions", lockfile: path,
+                                  direct: true, dev: nil, parents: [], origin: :github_action, note: ref)
+        else
+          unpinned << ref
+        end
+      end
+      Manifest.new(path: path, kind: :github_actions, packages: dedupe(packages), unpinned: unpinned, error: nil)
     end
 
     def parse_pipfile(text, path, _source)

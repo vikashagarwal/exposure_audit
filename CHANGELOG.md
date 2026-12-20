@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+Faster:
+
+- The exposure check runs each search once per scan and reuses the answer, finds every file name a page loads in one shared search instead of one search per copied library, and skips library, build and tooling folders when it looks for the code an advisory names. On a large Rails app (52,000 files) a scan went from 299 s to 56 s, with the new scans included.
+- OSV.dev requests and `npm audit` runs go out four at a time.
+
+Fixed:
+
+- `paths.exclude` now also applies to the exposure check's searches, not only to lockfiles and copied libraries. `**/dir/**` globs exclude a folder at any depth.
+- Severity: when GitHub's rating is lower than the advisory's CVSS score (a 7.2 rated "moderate"), the higher rating is reported.
+- `moment-timezone` copies were reported as `moment` (both print a `version :` line); each is now read under its own name.
+- The search for the code an advisory names stopped after 80 lines, counted before library and test files were thrown away, so a real call could be missed in a project with many copied libraries.
+
+Added:
+
+- `bundled_js` scan: libraries inside built bundles and concatenated files (license banners anywhere in the file) and inside source maps (`*.js.map`), with a "compiled into" verdict.
+- More copied libraries: Quill, Popper (`@popperjs/core`), flatpickr, JSZip, UAParser.js, Leaflet, highlight.js, markdown-it, Showdown, jsPDF, Bootstrap-select, jQuery File Upload (`blueimp-file-upload`), jQuery Mobile, moment-timezone.
+- `github_actions` scan: `uses:` pins in workflows checked against OSV.dev's GitHub Actions advisories.
+- `uv.lock` for Python projects.
+- `--format sarif` (`report.sarif`) for GitHub code scanning.
+
 ## 0.1.1 (2026-12-20)
 
 - `exposure_audit --version` (and `-v`) prints the version. It printed "version unknown".

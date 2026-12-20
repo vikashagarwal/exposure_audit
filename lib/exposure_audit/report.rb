@@ -12,8 +12,11 @@ module ExposureAudit
     SEV_COLOR = { "CRITICAL" => "#8E0B0B", "HIGH" => "#C0392B", "MODERATE" => "#B9770E", "LOW" => "#2874A6", "UNRATED" => "#5A6473" }.freeze
     EXP_COLOR = { "Yes" => "#C0392B", "Likely" => "#B9770E", "Needs review" => "#7D3C98", "Unlikely" => "#2874A6" }.freeze
 
-    ORIGIN_LABEL = { vendored_js: "copied file", vendored_gem: "vendored gem", importmap: "import map pin",
-                     cdn: "CDN tag", asset_gem: "inside an asset gem" }.freeze
+    ORIGIN_LABEL = { vendored_js: "copied file", bundled_js: "inside a built bundle", vendored_gem: "vendored gem",
+                     importmap: "import map pin", cdn: "CDN tag", asset_gem: "inside an asset gem",
+                     github_action: "GitHub Actions workflow" }.freeze
+    SARIF_LEVEL = { "CRITICAL" => "error", "HIGH" => "error", "MODERATE" => "warning" }.freeze
+    SARIF_SCORE = { "CRITICAL" => 9.5, "HIGH" => 8.0, "MODERATE" => 5.5, "LOW" => 2.0 }.freeze
 
     def initialize(result, config)
       @r = result
@@ -33,10 +36,46 @@ module ExposureAudit
         when "html" then written << out(dir, "index.html", html)
         when "md" then written << out(dir, "report.md", markdown)
         when "json" then written << out(dir, "report.json", JSON.pretty_generate(json))
+        when "sarif" then written << out(dir, "report.sarif", JSON.pretty_generate(sarif))
         end
       end
       written << out(dir, "packages.csv", csv) if full_list?
       written
+    end
+
+    # SARIF 2.1.0, for GitHub code scanning and other viewers: one result per finding and file. Ignored
+    # findings are kept, marked as suppressed with the reason.
+    def sarif
+      rules = {}
+      results = []
+      @r.findings.each do |f|
+        rule = f.primary_id.to_s
+        rules[rule] ||= {
+          id: rule, name: rule, shortDescription: { text: f.title.to_s[0, 300] },
+          fullDescription: { text: (f.summary.to_s.empty? ? f.title : f.summary).to_s[0, 1000] },
+          helpUri: link(f), help: { text: "#{f.title}\n#{link(f)}" },
+          properties: { tags: ["security", f.kind.to_s], "security-severity" => format("%.1f", f.score || SARIF_SCORE.fetch(f.severity.to_s.upcase, 0.0)) }
+        }
+        places = f.kind == :code && f.location ? [f.location.to_s] : f.affects.map { |a| a[:lockfile].to_s }.reject(&:empty?).uniq
+        places = ["."] if places.empty?
+        places.each do |place|
+          path, line = place.split(":", 2)
+          what = f.affects.select { |a| a[:lockfile].to_s == path }.map { |a| "#{a[:package]} #{a[:version]}".strip }.uniq.join(", ")
+          fixed = fixed_text(f)
+          text = [what.empty? || f.kind == :code ? nil : "#{what}:", f.title.to_s.sub(/\.?\s*\z/, "."),
+                  "Exposure: #{exposure_label(f)}. #{f.exposure && f.exposure[:reason]}".strip,
+                  fixed == "—" ? nil : "Fixed in: #{fixed}."].compact.join(" ")
+          res = { ruleId: rule, level: SARIF_LEVEL.fetch(f.severity.to_s.upcase, "note"), message: { text: text[0, 2000] },
+                  locations: [{ physicalLocation: { artifactLocation: { uri: path.to_s.sub(%r{\A\./}, "") },
+                                                    region: { startLine: [line.to_i, 1].max } } }] }
+          res[:suppressions] = [{ kind: "external", justification: f.ignored.to_s }] if f.ignored
+          results << res
+        end
+      end
+      { "$schema" => "https://json.schemastore.org/sarif-2.1.0.json", version: "2.1.0",
+        runs: [{ tool: { driver: { name: "exposure_audit", version: VERSION, informationUri: "https://github.com/vikashagarwal/exposure_audit",
+                                   rules: rules.values } },
+                 results: results }] }
     end
 
     def full_list?

@@ -52,9 +52,11 @@ Every source is found anywhere in the project, not only at the root. That includ
 |---|---|---|
 | `gems` | every `Gemfile.lock` (direct and transitive gems, GIT and PATH gems, platform variants; Bundler 1.0 to 2.6 formats). Rails 2.x apps without Bundler: `RAILS_GEM_VERSION` and `config.gem` in `config/environment.rb`, Rails frozen into `vendor/rails`, gems unpacked into `vendor/gems` | OSV.dev (GitHub Advisory Database + RubySec) |
 | `npm` | every `package-lock.json` / `npm-shrinkwrap.json` (v1–v3), `yarn.lock` (v1 and Berry), `pnpm-lock.yaml`, `bun.lock` | OSV.dev (GitHub Advisory Database + npm) |
-| `python` | `requirements*.txt`, `poetry.lock`, `Pipfile.lock`. For a `requirements.txt` with unpinned lines (`requests>=2`), `pip install --dry-run --report` works out exactly what would be installed today, transitive packages included, without installing anything | OSV.dev (PyPA + GitHub) |
+| `python` | `requirements*.txt`, `poetry.lock`, `Pipfile.lock`, `uv.lock`. For a `requirements.txt` with unpinned lines (`requests>=2`), `pip install --dry-run --report` works out exactly what would be installed today, transitive packages included, without installing anything | OSV.dev (PyPA + GitHub) |
 | `vendored_gems` | gems copied under `vendor/` and gemspec dependencies pinned to one version | OSV.dev |
-| `vendored_js` | JavaScript libraries copied into the project (`public/`, `vendor/assets`, `app/assets`, `lib/`, ...), found by the version banner in the file: jQuery, jQuery UI, Bootstrap, Moment, Lodash, Underscore, DOMPurify, CKEditor 4, TinyMCE, Highcharts, DataTables, Select2, pdf.js and about 30 more, plus Prototype and script.aculo.us (the Rails 1–3.0 defaults) | OSV.dev, as the npm package; Prototype against NVD, which is the only place its advisories are listed |
+| `vendored_js` | JavaScript libraries copied into the project (`public/`, `vendor/assets`, `app/assets`, `lib/`, ...), found by the version banner in the file: jQuery, jQuery UI, Bootstrap, Moment, Lodash, Underscore, DOMPurify, CKEditor 4, TinyMCE, Highcharts, DataTables, Select2, pdf.js, Quill, Popper, flatpickr, JSZip, Leaflet, highlight.js, jsPDF, jQuery File Upload and about 40 more, plus Prototype and script.aculo.us (the Rails 1–3.0 defaults) | OSV.dev, as the npm package; Prototype against NVD, which is the only place its advisories are listed |
+| `bundled_js` | libraries compiled into built bundles and concatenated files: the license banners kept inside any `.js` file (read whole, not just its first 20 KB), and the library sources inside source maps (`*.js.map`), so a stale build that ships an older version than its lockfile is caught | OSV.dev, as the npm package |
+| `github_actions` | `uses: owner/repo@v1.2.3` in `.github/workflows/*.yml` and `action.yml`. Moving tags (`@v4`) are listed as not pinned | OSV.dev (GitHub Actions advisories) |
 | `assets` | what a Rails asset pipeline loads without a lockfile: **import map pins** (`config/importmap.rb`, versions from the pin URL or the `# @1.2.3` comment), **CDN tags** (`<script src>`, `<link href>`, `javascript_include_tag` on jsDelivr, unpkg, cdnjs, code.jquery.com, Google Hosted Libraries, BootstrapCDN, esm.sh, jspm), and the **library inside asset gems** (`bootstrap`, `bootstrap-sass`, `jquery-rails`, `jquery-ui-rails`, `select2-rails`, `momentjs-rails`, ...) | OSV.dev, as the npm package |
 | `runtimes` | the Ruby and Node.js versions the project pins: `.ruby-version`, `.rvmrc`, `.nvmrc`, `.node-version`, `.tool-versions`, `Gemfile` `ruby`, `Gemfile.lock` `RUBY VERSION`, `package.json` `engines` and `volta`, Dockerfile `FROM ruby:`/`FROM node:`/`ARG RUBY_VERSION=`, compose images; Node.js LTS codenames (`lts/hydrogen`, `node:gallium-alpine`) and lines (`18.x`, `^16.13.0`) too | NVD (CVEs for that exact version) and endoflife.date (end of support, latest patch) |
 | `bundler_audit` | `bundle-audit check --update` on every `Gemfile.lock` | ruby-advisory-db |
@@ -217,7 +219,7 @@ exposure_audit help
 | `--ref REF` | read the files from a git ref (branch, tag, commit) instead of the working tree |
 | `--config FILE` | settings file (default `.exposure_audit.yml` in the project) |
 | `-o, --output DIR` | report folder |
-| `-f, --format html,md,json` | report formats |
+| `-f, --format html,md,json,sarif` | report formats (`sarif` for GitHub code scanning) |
 | `--skip LIST` / `--only LIST` | turn scans off / run only these |
 | `--fail-on SEVERITY` | `none`, `low`, `moderate`, `high`, `critical` |
 | `--brakeman-json FILE` | use an existing `brakeman -f json` result |
@@ -261,6 +263,7 @@ Written to `exposure-audit-report/` (configurable):
 | `index.html` | one self-contained page: summary cards, **what's new**, every finding, Brakeman warnings, runtimes, the sources read, and the full package list with a filter box |
 | `report.md` | the same, as Markdown (for a PR comment, a wiki or a ticket) |
 | `report.json` | everything, for scripts and dashboards |
+| `report.sarif` | with `--format sarif`: SARIF 2.1.0, one result per finding and file, for GitHub code scanning (`github/codeql-action/upload-sarif`); ignored findings are marked suppressed |
 | `packages.csv` | every package checked: name, version, ecosystem, source, direct/transitive, runtime/dev, vulnerable or not |
 | `history.json` | what was open at each run, so the next run can say what is new and what was fixed |
 
@@ -293,8 +296,11 @@ scans:
   python: true          # requirements*.txt (pinned lines), poetry.lock, Pipfile.lock
   vendored_gems: true   # gems copied under vendor/ and gemspec dependencies pinned to one version
   vendored_js: true     # JavaScript libraries copied into the project (jQuery, Bootstrap, CKEditor, ...)
+  bundled_js: true      # libraries inside built bundles and concatenated files (their license banners, read
+                        # whole) and inside source maps (*.js.map): a few seconds on a large app
   assets: true          # Rails asset pipelines without a lockfile: import maps (config/importmap.rb),
                         # CDN <script>/<link> tags, and JS/CSS inside asset gems (jquery-rails, bootstrap, ...)
+  github_actions: true  # `uses: owner/repo@v1.2.3` in .github/workflows against OSV.dev's GitHub Actions advisories
   runtimes: true        # pinned Ruby and Node.js versions against NVD, plus end-of-life dates
   bundler_audit: true   # `bundle-audit check --update` on every Gemfile.lock (bundled with this gem)
   npm_audit: true       # `npm audit --package-lock-only` on every package-lock.json (needs npm on PATH)
@@ -333,7 +339,7 @@ ignore: []
 #    until: 2027-03-31   # optional; after this date it counts again
 
 report:
-  formats: [html, md, json]
+  formats: [html, md, json]       # also: sarif (for GitHub code scanning)
   output: exposure-audit-report   # directory, relative to the project root
   full_package_list: true         # list every package checked, not only the vulnerable ones
   recent_days: 30                 # "newly published": advisories published in the last N days
@@ -444,7 +450,7 @@ requests go out:
 
 | To | What is sent |
 |---|---|
-| `api.osv.dev` | package names, versions and ecosystems; advisory ids |
+| `api.osv.dev` | package names, versions and ecosystems (GitHub Actions too: `owner/repo` and version); advisory ids |
 | `services.nvd.nist.gov` | the product and version (`ruby 3.2.3`, `node.js 20.20.2`) |
 | `endoflife.date` | nothing but the product name (`ruby`, `nodejs`) |
 | npm registry (`npm audit`) | the lockfile's package names and versions, as `npm audit` always does |
@@ -461,8 +467,9 @@ Answers are cached in `~/.cache/exposure_audit` (OSV details for a day, end-of-l
   "check this".
 - **Copied libraries are found by their version banner.** A file with the banner stripped, or a library
   missing from the list in `lib/exposure_audit/vendored_js.rb`, is not seen.
-- **Bundles are not unpacked.** A built webpack or esbuild file is not read for the libraries inside it. The
-  lockfile it was built from is read instead.
+- **Bundles are read for banners, not unpacked.** Inside a built webpack or esbuild file, a library is seen
+  only by the license banner the build kept, or through the source map next to it. A minified build with its
+  comments and source maps removed is covered by the lockfile it was built from.
 - **Unpinned entries.** An unpinned Python requirement is resolved to what pip installs today, which can
   differ from what an existing server has installed. A gemspec dependency with a range is listed under
   "Not pinned" and not checked.

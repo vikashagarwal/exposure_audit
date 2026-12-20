@@ -32,6 +32,37 @@ module ExposureAudit
       end
     end
 
+    # items.map(&block) on up to `threads` threads, results in the items' order. For network calls and
+    # external commands, which wait rather than compute. The first error is raised after all threads end.
+    def parallel_map(items, threads = 4)
+      items = items.to_a
+      return items.map { |x| yield x } if threads <= 1 || items.size <= 1
+
+      results = Array.new(items.size)
+      errors = []
+      lock = Mutex.new
+      index = -1
+      workers = Array.new([threads, items.size].min) do
+        Thread.new do
+          Thread.current.report_on_exception = false if Thread.current.respond_to?(:report_on_exception=)
+          loop do
+            i = lock.synchronize { index += 1 }
+            break if i >= items.size
+
+            begin
+              results[i] = yield items[i]
+            rescue StandardError => e
+              lock.synchronize { errors << [i, e] }
+            end
+          end
+        end
+      end
+      workers.each(&:join)
+      raise errors.min_by(&:first).last unless errors.empty?
+
+      results
+    end
+
     # ERB with "-" trim mode (keyword arguments arrived with Ruby 2.6; the positional form warns from 3.1).
     def erb(template)
       if ERB.instance_method(:initialize).parameters.assoc(:key)
