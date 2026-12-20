@@ -15,7 +15,7 @@ jobs:
           - { os: macos-latest, ruby: "3.4" }
           - { os: windows-latest, ruby: "3.4" }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: ${{ matrix.ruby }}
@@ -32,7 +32,7 @@ jobs:
       matrix:
         ruby: ["2.3", "2.4", "2.5"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: >-
           docker run --rm -v "$PWD:/work" -w /work ruby:${{ matrix.ruby }}
           ruby -Ilib -Itest -e 'Dir["test/*_test.rb"].each { |f| require File.expand_path(f) }'
