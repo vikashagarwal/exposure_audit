@@ -1,0 +1,21 @@
+GEM
+  remote: https://rubygems.org/
+  specs:
+    rails (5.2.8.1)
+      railties (= 5.2.8.1)
+    railties (5.2.8.1)
+    webpacker (4.3.0)
+      railties (>= 4.2)
+
+PLATFORMS
+  ruby
+
+DEPENDENCIES
+  rails (~> 5.2.8)
+  webpacker (~> 4.0)
+
+RUBY VERSION
+   ruby 2.5.9p229
+
+BUNDLED WITH
+   1.17.3

@@ -1,0 +1,35 @@
+GEM
+  remote: https://rubygems.org/
+  specs:
+    importmap-rails (2.1.0)
+      railties (>= 6.0.0)
+    nokogiri (1.18.1-arm64-darwin)
+    nokogiri (1.18.1-x86_64-linux-gnu)
+    propshaft (1.1.0)
+    rails (8.0.1)
+      railties (= 8.0.1)
+    railties (8.0.1)
+
+PLATFORMS
+  arm64-darwin
+  x86_64-linux
+
+DEPENDENCIES
+  importmap-rails
+  nokogiri
+  propshaft
+  rails (~> 8.0.1)
+
+CHECKSUMS
+  importmap-rails (2.1.0) sha256=aaaa
+  nokogiri (1.18.1-arm64-darwin) sha256=bbbb
+  nokogiri (1.18.1-x86_64-linux-gnu) sha256=cccc
+  propshaft (1.1.0) sha256=dddd
+  rails (8.0.1) sha256=eeee
+  railties (8.0.1) sha256=ffff
+
+RUBY VERSION
+   ruby 3.4.1p0
+
+BUNDLED WITH
+   2.6.2

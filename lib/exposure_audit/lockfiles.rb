@@ -1,0 +1,451 @@
+# frozen_string_literal: true
+
+require "json"
+require "yaml"
+
+module ExposureAudit
+  # Finds and reads every package source in the project:
+  #   Gemfile.lock (with Gemfile groups), gemspecs of vendored gems and engines,
+  #   package-lock.json / npm-shrinkwrap.json, yarn.lock (v1 and berry), pnpm-lock.yaml,
+  #   bun.lock, requirements*.txt, poetry.lock, Pipfile.lock.
+  #   Rails 2.x apps without Bundler: RAILS_GEM_VERSION and config.gem in config/environment.rb, Rails frozen
+  #   into vendor/rails, and gems unpacked into vendor/gems.
+  # Vendored JavaScript libraries (files copied into the project) are found by VendoredJs.
+  module Lockfiles
+    module_function
+
+    PATTERNS = {
+      gemfile_lock: /(\A|\/)(Gemfile|gems)\.lock\z/,
+      gemspec: /\.gemspec\z/,
+      npm: /(\A|\/)(package-lock|npm-shrinkwrap)\.json\z/,
+      yarn: /(\A|\/)yarn\.lock\z/,
+      pnpm: /(\A|\/)pnpm-lock\.yaml\z/,
+      bun: /(\A|\/)bun\.lockb?\z/,
+      requirements: /(\A|\/)requirements[^\/]*\.txt\z/,
+      poetry: /(\A|\/)poetry\.lock\z/,
+      pipfile: /(\A|\/)Pipfile\.lock\z/,
+      rails2_environment: %r{(\A|/)config/environment\.rb\z},
+      vendored_rails: %r{(\A|/)vendor/rails/(actionpack|activerecord|activesupport|actionmailer|activeresource|railties)/lib/[^/]+/version\.rb\z},
+      unpacked_gem: %r{(\A|/)vendor/gems/[^/]+/\.specification\z}
+    }.freeze
+
+    # The gems a Rails 2.x version is made of (advisories are filed against these, not only "rails").
+    RAILS2_COMPONENTS = %w[rails actionpack activerecord activesupport actionmailer activeresource].freeze
+    # Kinds that only sometimes hold packages: left out of the list when they hold none.
+    OPTIONAL_KINDS = %i[rails2_environment vendored_rails unpacked_gem].freeze
+
+    def discover(source)
+      source.files.each_with_object([]) do |path, out|
+        kind = PATTERNS.find { |_, re| path =~ re }&.first or next
+        out << [kind, path]
+      end
+    end
+
+    def read_all(source)
+      manifests = discover(source).map do |kind, path|
+        text = source.read(path)
+        begin
+          raise Error, "could not read" unless text
+          send("parse_#{kind}", text, path, source)
+        rescue StandardError => e
+          Manifest.new(path: path, kind: kind, packages: [], unpinned: [], error: "#{e.class}: #{e.message}"[0, 300])
+        end
+      end
+      # A gemspec next to a Gemfile.lock is the project's own gem: its dependencies are in the lock already.
+      locked_dirs = manifests.select { |m| m.kind == :gemfile_lock }.map { |m| File.dirname(m.path) }
+      manifests.reject do |m|
+        (m.kind == :gemspec && (m.packages.empty? || locked_dirs.include?(File.dirname(m.path)))) ||
+          (OPTIONAL_KINDS.include?(m.kind) && m.packages.empty? && Array(m.unpinned).empty? && m.error.nil?)
+      end
+    end
+
+    # ---------------------------------------------------------------- Ruby
+
+    def parse_gemfile_lock(text, path, source)
+      specs = {} # name => [version, deps]
+      direct = {}
+      section = nil
+      current = nil
+      text.each_line do |line|
+        line = line.chomp
+        if line =~ /\A[A-Z][A-Z ]+\z/
+          section = line.strip
+          next
+        end
+        case section
+        when "GEM", "GIT", "PATH", "PLUGIN SOURCE"
+          if line =~ /\A {4}([^ (]+) \(([^)]+)\)\z/
+            name = Regexp.last_match(1)
+            version = Regexp.last_match(2).sub(/-(x86|x64|arm|aarch|universal|java|mingw|mswin|darwin|linux|musl|ruby).*\z/, "")
+            current = name
+            specs[name] ||= [version, [], section]
+          elsif line =~ /\A {6}([^ (]+)/ && current
+            specs[current][1] << Regexp.last_match(1)
+          end
+        when "DEPENDENCIES"
+          direct[Regexp.last_match(1)] = true if line =~ /\A {2}([^ (!]+)/
+        end
+      end
+      groups = gemfile_groups(source.read(File.join(File.dirname(path), "Gemfile").sub(%r{\A\./}, "")))
+      parents = Hash.new { |h, k| h[k] = [] }
+      specs.each { |name, (_, deps, _)| deps.each { |d| parents[d] << name } }
+      dev_only = dev_only_set(specs, direct, groups)
+      packages = specs.map do |name, (version, _, sec)|
+        Package.new(name: name, version: version, ecosystem: "RubyGems", lockfile: path, direct: direct.key?(name),
+                    dev: dev_only.include?(name), parents: parents[name], origin: :lockfile,
+                    note: (sec == "GEM" ? nil : "#{sec.downcase} source"))
+      end
+      ruby = text[/^RUBY VERSION\s*\n\s*ruby ([\d.]+)/, 1]
+      Manifest.new(path: path, kind: :gemfile_lock, packages: packages, unpinned: [], error: nil).tap do |m|
+        m.define_singleton_method(:ruby_version) { ruby }
+        m.define_singleton_method(:gem_groups) { groups }
+      end
+    end
+
+    # { gem_name => { groups: [...], require: false|nil } } from a Gemfile's text.
+    def gemfile_groups(text)
+      out = {}
+      return out unless text
+
+      stack = []
+      text.each_line do |raw|
+        line = raw.sub(/#.*/, "").strip
+        next if line.empty?
+
+        if line =~ /\Agroup\s*\(?\s*(.+?)\)?\s*do\b/
+          stack << Regexp.last_match(1).scan(/:(\w+)|["'](\w+)["']/).flatten.compact.map(&:to_sym)
+        elsif line =~ /\b(do)\s*(\|[^|]*\|)?\s*\z/ && line !~ /\Agem\b/
+          stack << nil
+        elsif line =~ /\Aend\b/
+          stack.pop
+        elsif line =~ /\Agem\s*\(?\s*["']([^"']+)["'](.*)/
+          name = Regexp.last_match(1)
+          rest = Regexp.last_match(2)
+          inline = rest.scan(/(?::groups?\s*=>|groups?:)\s*\[?([^\]]+?)\]?(?:,\s*:?\w+(?::|\s*=>)|\z)/).flatten.join(",")
+                       .scan(/:(\w+)|["'](\w+)["']/).flatten.compact.map(&:to_sym)
+          groups = (stack.compact.flatten + inline).uniq
+          out[name] = { groups: groups.empty? ? [:default] : groups, require_false: rest =~ /(?::require\s*=>|require:)\s*false/ ? true : false }
+        end
+      end
+      out
+    end
+
+    # Groups whose gems do not run in production: development, test, and Rails 3.1/3.2's assets group
+    # (only loaded to build assets: `Bundler.require(*Rails.groups(:assets => %w(development test)))`).
+    NON_RUNTIME_GROUPS = %i[development test assets].freeze
+
+    # Gems reachable only from development/test/assets gems.
+    def dev_only_set(specs, direct, groups)
+      dev_group = lambda do |name|
+        g = groups.dig(name, :groups)
+        g && !g.empty? && (g - NON_RUNTIME_GROUPS).empty?
+      end
+      runtime_roots = direct.keys.reject { |n| dev_group.call(n) }
+      reach = lambda do |roots|
+        seen = {}
+        queue = roots.dup
+        until queue.empty?
+          n = queue.shift
+          next if seen[n]
+
+          seen[n] = true
+          queue.concat(specs.dig(n, 1) || [])
+        end
+        seen
+      end
+      runtime = reach.call(runtime_roots)
+      specs.keys.reject { |n| runtime[n] }.select { |n| groups.any? || !direct.empty? }
+    end
+
+    # A vendored gem / engine without its own lockfile: its gemspec's runtime dependencies are not
+    # pinned, so they are listed as unpinned; the gem itself is not a published package.
+    # A quoted string, or %q<...> / %q{...} as older generated gemspecs write them.
+    QSTR = '(?:["\']([^"\']+)["\']|%q[<{(\[]([^>})\]]+)[>})\]])'
+
+    def parse_gemspec(text, path, _source)
+      deps = text.scan(/add_(?:runtime_)?dependency\s*\(?\s*#{QSTR}(?:\s*,\s*\[?\s*#{QSTR})?/o)
+                 .map { |a, b, c, d| [a || b, c || d] }
+      exact = deps.select { |_, req| req.to_s =~ /\A=?\s*\d+(\.\d+)+\z/ }
+      packages = exact.map do |name, req|
+        Package.new(name: name, version: req.sub(/\A=\s*/, ""), ecosystem: "RubyGems", lockfile: path, direct: true,
+                    dev: false, parents: [], origin: :vendored_gem)
+      end
+      unpinned = (deps - exact).map { |name, req| [name, req].compact.join(" ") }
+      # A gem copied under vendor/ is a published gem in its own right: check it too.
+      own_name = text.match(/\.name\s*=\s*#{QSTR}/o)&.captures&.compact&.first
+      own_version = text.match(/\.version\s*=\s*#{QSTR}/o)&.captures&.compact&.first
+      own_version = nil unless own_version.to_s =~ /\A\d/
+      if path =~ %r{(\A|/)vendor/} && own_name && own_version
+        packages << Package.new(name: own_name, version: own_version, ecosystem: "RubyGems", lockfile: path, direct: true,
+                                dev: false, parents: [], origin: :vendored_gem, note: "copied into #{File.dirname(path)}")
+      end
+      Manifest.new(path: path, kind: :gemspec, packages: packages, unpinned: unpinned, error: nil)
+    end
+
+    # ---------------------------------------------------------------- Rails 2.x without Bundler
+
+    # config/environment.rb of a Rails 2.x app: RAILS_GEM_VERSION gives the Rails version, config.gem the
+    # other gems. Skipped when the app has a Gemfile.lock (Rails 3+, or Rails 2.3 on Bundler).
+    def parse_rails2_environment(text, path, source)
+      app = File.dirname(File.dirname(path))
+      lock = app == "." ? "Gemfile.lock" : File.join(app, "Gemfile.lock")
+      empty = Manifest.new(path: path, kind: :rails2_environment, packages: [], unpinned: [], error: nil)
+      return empty if source && source.files.include?(lock)
+
+      packages = []
+      unpinned = []
+      frozen = app == "." ? "vendor/rails/" : File.join(app, "vendor/rails/")
+      version = text[/^\s*RAILS_GEM_VERSION\s*=\s*["'](\d+(?:\.\d+)+)["']/, 1]
+      if version && !(source && source.files.any? { |f| f.start_with?(frozen) })
+        RAILS2_COMPONENTS.each do |name|
+          packages << Package.new(name: name, version: version, ecosystem: "RubyGems", lockfile: path, direct: name == "rails",
+                                  dev: false, parents: name == "rails" ? [] : ["rails"], origin: :rails2_config,
+                                  note: "RAILS_GEM_VERSION in #{path}")
+        end
+      end
+      text.scan(/^\s*config\.gem\s*\(?\s*["']([^"']+)["']([^\n]*)/).each do |name, rest|
+        req = rest[/(?::version\s*=>|version:)\s*["']([^"']+)["']/, 1]
+        lib_false = rest =~ /(?::lib\s*=>|lib:)\s*false/
+        if req.to_s =~ /\A(?:=\s*)?(\d+(?:\.\d+)+)\z/
+          packages << Package.new(name: name, version: Regexp.last_match(1), ecosystem: "RubyGems", lockfile: path, direct: true,
+                                  dev: false, parents: [], origin: :rails2_config,
+                                  note: "config.gem in #{path}#{lib_false ? ' with :lib => false' : ''}")
+        else
+          unpinned << [name, req].compact.join(" ")
+        end
+      end
+      Manifest.new(path: path, kind: :rails2_environment, packages: packages, unpinned: unpinned, error: nil)
+    end
+
+    # vendor/rails/<component>/lib/<component>/version.rb of a Rails app frozen with `rake rails:freeze:gems`.
+    def parse_vendored_rails(text, path, _source)
+      component = path[%r{vendor/rails/([^/]+)/lib/}, 1]
+      parts = %w[MAJOR MINOR TINY].map { |k| text[/^\s*#{k}\s*=\s*(\d+)/, 1] }
+      packages = []
+      if parts.all?
+        packages << Package.new(name: component == "railties" ? "rails" : component, version: parts.join("."),
+                                ecosystem: "RubyGems", lockfile: path, direct: true, dev: false, parents: [],
+                                origin: :vendored_gem, note: "Rails frozen into #{path[%r{\A(.*?vendor/rails)/}, 1]}")
+      end
+      Manifest.new(path: path, kind: :vendored_rails, packages: packages, unpinned: [], error: nil)
+    end
+
+    # vendor/gems/<name>-<version>/.specification of a gem unpacked with `rake gems:unpack` (Rails 2.x).
+    def parse_unpacked_gem(text, path, _source)
+      folder = File.basename(File.dirname(path))
+      name, version = folder.match(/\A(.+)-(\d[\w.]*)\z/)&.captures
+      name ||= text[/^name:\s*(\S+)/, 1]
+      version ||= text[/^version:.*\n\s+version:\s*["']?([\d.]+)/, 1]
+      packages = []
+      if name && version
+        packages << Package.new(name: name, version: version, ecosystem: "RubyGems", lockfile: path, direct: true, dev: false,
+                                parents: [], origin: :vendored_gem, note: "unpacked into #{File.dirname(path)}")
+      end
+      Manifest.new(path: path, kind: :unpacked_gem, packages: packages, unpinned: [], error: nil)
+    end
+
+    # ---------------------------------------------------------------- JavaScript
+
+    def parse_npm(text, path, _source)
+      data = JSON.parse(text)
+      root = data.dig("packages", "") || {}
+      direct_prod = (root["dependencies"] || data["dependencies_root"] || {}).keys
+      direct_dev = (root["devDependencies"] || {}).keys
+      packages = []
+      if data["packages"]
+        data["packages"].each do |key, info|
+          next if key.empty? || info["link"] || !key.include?("node_modules/")
+          next unless info["version"]
+
+          name = info["name"] || key.split("node_modules/").last
+          top = key.count("/") == 1 || (key.start_with?("node_modules/@") && key.count("/") == 2)
+          packages << Package.new(name: name, version: info["version"], ecosystem: "npm", lockfile: path,
+                                  direct: top && (direct_prod.include?(name) || direct_dev.include?(name)),
+                                  dev: info["dev"] ? true : (info["devOptional"] ? nil : false),
+                                  parents: [], origin: :lockfile)
+        end
+        deps = {}
+        data["packages"].each do |key, info|
+          name = key.empty? ? nil : (info["name"] || key.split("node_modules/").last)
+          (info["dependencies"] || {}).keys.each { |d| (deps[d] ||= []) << name if name }
+        end
+        packages.each { |p| p.parents = (deps[p.name] || []).uniq }
+      else
+        # lockfileVersion 1 (npm 5 and 6): a nested tree. An alias records "npm:real-name@1.2.3"; git, file and
+        # link dependencies record a URL or path instead of a version, so there is nothing to look up for them.
+        walk = lambda do |tree, parent|
+          (tree || {}).each do |key, info|
+            next unless info.is_a?(Hash) && info["version"]
+
+            name = key
+            version = info["version"].to_s
+            if version =~ /\Anpm:(@?[^@]+)@(.+)\z/
+              name = Regexp.last_match(1)
+              version = Regexp.last_match(2)
+            end
+            if version =~ /\A\d/
+              packages << Package.new(name: name, version: version, ecosystem: "npm",
+                                      lockfile: path, direct: parent.nil?, dev: info["dev"] ? true : false,
+                                      parents: parent ? [parent] : [], origin: :lockfile)
+            end
+            walk.call(info["dependencies"], name)
+          end
+        end
+        walk.call(data["dependencies"], nil)
+      end
+      Manifest.new(path: path, kind: :npm, packages: dedupe(packages), unpinned: [], error: nil)
+    end
+
+    def parse_yarn(text, path, source)
+      pkg_json = package_json(source, path)
+      packages = []
+      parents = Hash.new { |h, k| h[k] = [] }
+      current = nil
+      owner = nil
+      in_deps = false
+      text.each_line do |line|
+        if line =~ /\A(?!\s|#)"?(.+?)"?:\s*\z/
+          desc = Regexp.last_match(1).split(/",\s*"|,\s*/).first.to_s.delete('"')
+          in_deps = false
+          next current = owner = nil if desc.start_with?("__metadata")
+
+          current = owner = desc.sub(/\A(@?[^@]+)@.*\z/, '\1')
+        elsif current && line =~ /\A\s+version:?\s+"?([^"\s]+)"?/
+          packages << js_package(current, Regexp.last_match(1), path, pkg_json)
+          current = nil
+        elsif owner && line =~ /\A  (optionalD|d)ependencies:?\s*\z/
+          in_deps = true
+        elsif owner && in_deps && line =~ /\A {4}"?(@?[^"\s:@]+(?:\/[^"\s:@]+)?)"?:?\s/
+          parents[Regexp.last_match(1)] << owner
+        elsif line =~ /\A  \S/
+          in_deps = false
+        end
+      end
+      packages.each { |p| p.parents = parents[p.name].uniq }
+      Manifest.new(path: path, kind: :yarn, packages: dedupe(packages), unpinned: [], error: nil)
+    end
+
+    def parse_pnpm(text, path, source)
+      data = Compat.yaml_load(text) || {}
+      pkg_json = package_json(source, path)
+      packages = (data["packages"] || {}).map do |key, info|
+        k = key.sub(%r{\A/}, "").sub(/\(.*\z/, "")
+        name, version = if k =~ /\A(@?[^@]+)@([^@]+)\z/ then [Regexp.last_match(1), Regexp.last_match(2)]
+        elsif k =~ %r{\A(@[^/]+/[^/]+|[^/]+)/([^/]+)\z} then [Regexp.last_match(1), Regexp.last_match(2)]
+        end
+        next unless name
+
+        pkg = js_package(name, (info.is_a?(Hash) && info["version"]) || version, path, pkg_json)
+        pkg.dev = true if info.is_a?(Hash) && info["dev"] == true
+        pkg
+      end.compact
+      Manifest.new(path: path, kind: :pnpm, packages: dedupe(packages), unpinned: [], error: nil)
+    end
+
+    # bun.lock (Bun 1.2+, JSON with trailing commas). The older binary bun.lockb cannot be read.
+    def parse_bun(text, path, source)
+      if path.end_with?(".lockb")
+        return Manifest.new(path: path, kind: :bun, packages: [], unpinned: [],
+                            error: "bun.lockb is a binary file; run `bun install --save-text-lockfile` (Bun 1.1.39+) to write bun.lock, which is read")
+      end
+
+      data = JSON.parse(text.gsub(/,(\s*[}\]])/, '\1'))
+      pkg_json = package_json(source, path)
+      ws = data.dig("workspaces", "") || {}
+      pkg_json = { "dependencies" => ws["dependencies"], "devDependencies" => ws["devDependencies"] } if pkg_json.empty?
+      parents = Hash.new { |h, k| h[k] = [] }
+      list = (data["packages"] || {}).map do |key, info|
+        spec = Array(info).first.to_s
+        at = spec.rindex("@")
+        next if at.nil? || at.zero?
+
+        name = spec[0, at]
+        version = spec[(at + 1)..-1]
+        next unless version =~ /\A\d/
+
+        deps = Array(info)[2].is_a?(Hash) ? (Array(info)[2]["dependencies"] || {}).keys : []
+        deps.each { |d| parents[d] << name }
+        [key, name, version]
+      end.compact
+      packages = list.map do |key, name, version|
+        pkg = js_package(name, version, path, pkg_json)
+        pkg.direct = false if key != name
+        pkg
+      end
+      packages.each { |p| p.parents = parents[p.name].uniq }
+      Manifest.new(path: path, kind: :bun, packages: dedupe(packages), unpinned: [], error: nil)
+    end
+
+    def package_json(source, lock_path)
+      dir = File.dirname(lock_path)
+      text = source && source.read(dir == "." ? "package.json" : File.join(dir, "package.json"))
+      text ? JSON.parse(text) : {}
+    rescue JSON::ParserError
+      {}
+    end
+
+    def js_package(name, version, path, pkg_json)
+      prod = (pkg_json["dependencies"] || {}).key?(name)
+      dev = (pkg_json["devDependencies"] || {}).key?(name)
+      Package.new(name: name, version: version, ecosystem: "npm", lockfile: path, direct: prod || dev,
+                  dev: dev && !prod ? true : (prod ? false : nil), parents: [], origin: :lockfile)
+    end
+
+    # ---------------------------------------------------------------- Python
+
+    def parse_requirements(text, path, _source)
+      packages = []
+      unpinned = []
+      text.each_line do |raw|
+        line = raw.sub(/\s#.*/, "").strip
+        next if line.empty? || line.start_with?("#", "-", "git+", "http")
+
+        if line =~ /\A([A-Za-z0-9][A-Za-z0-9._-]*)(\[[^\]]*\])?\s*==\s*([^\s;,]+)/
+          packages << Package.new(name: Regexp.last_match(1), version: Regexp.last_match(3), ecosystem: "PyPI",
+                                  lockfile: path, direct: true, dev: path =~ /dev|test/ ? true : false, parents: [],
+                                  origin: :lockfile)
+        elsif line =~ /\A([A-Za-z0-9][A-Za-z0-9._-]*)/
+          unpinned << line[0, 80]
+        end
+      end
+      Manifest.new(path: path, kind: :requirements, packages: packages, unpinned: unpinned, error: nil)
+    end
+
+    def parse_poetry(text, path, _source)
+      packages = text.split(/^\[\[package\]\]\s*$/).drop(1).map do |block|
+        name = block[/^name\s*=\s*"([^"]+)"/, 1]
+        version = block[/^version\s*=\s*"([^"]+)"/, 1]
+        cat = block[/^category\s*=\s*"([^"]+)"/, 1]
+        next unless name && version
+
+        Package.new(name: name, version: version, ecosystem: "PyPI", lockfile: path, direct: nil,
+                    dev: cat == "dev", parents: [], origin: :lockfile)
+      end.compact
+      Manifest.new(path: path, kind: :poetry, packages: packages, unpinned: [], error: nil)
+    end
+
+    def parse_pipfile(text, path, _source)
+      data = JSON.parse(text)
+      packages = %w[default develop].flat_map do |sec|
+        (data[sec] || {}).map do |name, info|
+          v = info.is_a?(Hash) ? info["version"].to_s.sub(/\A==/, "") : nil
+          next if v.nil? || v.empty?
+
+          Package.new(name: name, version: v, ecosystem: "PyPI", lockfile: path, direct: nil,
+                      dev: sec == "develop", parents: [], origin: :lockfile)
+        end.compact
+      end
+      Manifest.new(path: path, kind: :pipfile, packages: packages, unpinned: [], error: nil)
+    end
+
+    def dedupe(packages)
+      packages.group_by(&:key).map do |_, list|
+        first = list.first
+        first.direct = list.any?(&:direct)
+        first.dev = list.all? { |p| p.dev == true } ? true : (list.any? { |p| p.dev == false } ? false : nil)
+        first.parents = list.flat_map { |p| Array(p.parents) }.uniq
+        first
+      end
+    end
+  end
+end

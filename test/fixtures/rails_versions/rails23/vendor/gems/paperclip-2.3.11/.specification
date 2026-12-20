@@ -1,0 +1,4 @@
+--- !ruby/object:Gem::Specification 
+name: paperclip
+version: !ruby/object:Gem::Version 
+  version: 2.3.11

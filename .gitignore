@@ -1,0 +1,4 @@
+exposure-audit-report*
+*.gem
+/pkg/
+/tmp/

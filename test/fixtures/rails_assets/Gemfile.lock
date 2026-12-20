@@ -1,0 +1,23 @@
+GEM
+  remote: https://rubygems.org/
+  specs:
+    bootstrap-sass (3.3.7)
+      sassc (>= 2.0)
+    importmap-rails (1.2.1)
+    jquery-rails (4.3.1)
+      thor (>= 0.14)
+    rails (7.0.8)
+    sassc (2.4.0)
+    thor (1.2.1)
+
+PLATFORMS
+  ruby
+
+DEPENDENCIES
+  bootstrap-sass
+  importmap-rails
+  jquery-rails
+  rails (= 7.0.8)
+
+BUNDLED WITH
+   2.4.10

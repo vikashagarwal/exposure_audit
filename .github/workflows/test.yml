@@ -1,0 +1,38 @@
+name: test
+on:
+  push:
+  pull_request:
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04]
+        ruby: ["2.6", "2.7", "3.0", "3.1", "3.2", "3.3", "3.4", "4.0"]
+        include:
+          - { os: ubuntu-24.04, ruby: "3.4" }
+          - { os: macos-latest, ruby: "3.4" }
+          - { os: windows-latest, ruby: "3.4" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.ruby }}
+          bundler-cache: true
+      - run: bundle exec rake test
+
+  # Ruby 2.3-2.5 run in the official Ruby images (hosted runners no longer offer them). The checkout
+  # happens on the runner: GitHub's own actions need a newer glibc than the Ruby 2.3 image has. Minitest
+  # ships with Ruby, so no bundle is needed.
+  old-ruby:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby: ["2.3", "2.4", "2.5"]
+    steps:
+      - uses: actions/checkout@v4
+      - run: >-
+          docker run --rm -v "$PWD:/work" -w /work ruby:${{ matrix.ruby }}
+          ruby -Ilib -Itest -e 'Dir["test/*_test.rb"].each { |f| require File.expand_path(f) }'

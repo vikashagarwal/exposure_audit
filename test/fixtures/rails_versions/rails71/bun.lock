@@ -1,0 +1,21 @@
+{
+  "lockfileVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "app",
+      "dependencies": {
+        "@hotwired/turbo-rails": "^8.0.4",
+        "lodash": "^4.17.15",
+      },
+      "devDependencies": {
+        "esbuild": "^0.20.0",
+      },
+    },
+  },
+  "packages": {
+    "@hotwired/turbo": ["@hotwired/turbo@8.0.4", "", {}, "sha512-x"],
+    "@hotwired/turbo-rails": ["@hotwired/turbo-rails@8.0.4", "", { "dependencies": { "@hotwired/turbo": "^8.0.4" } }, "sha512-y"],
+    "esbuild": ["esbuild@0.20.0", "", {}, "sha512-z"],
+    "lodash": ["lodash@4.17.15", "", {}, "sha512-w"],
+  }
+}

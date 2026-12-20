@@ -1,0 +1,184 @@
+# frozen_string_literal: true
+
+require "yaml"
+require "date"
+
+module ExposureAudit
+  # Settings from .exposure_audit.yml in the project root (or --config FILE), with defaults for
+  # everything left out. `exposure_audit init` writes a commented copy of TEMPLATE.
+  class Config
+    FILE_NAME = ".exposure_audit.yml"
+
+    SCANS = %w[gems npm python vendored_gems vendored_js assets runtimes bundler_audit npm_audit exposure brakeman].freeze
+    SEVERITIES = %w[none low moderate high critical].freeze
+
+    TEMPLATE = <<~YAML
+      # exposure_audit settings. Every key is optional; what is left out uses the default shown.
+
+      # Turn any scan off with false.
+      scans:
+        gems: true            # Gemfile.lock (every one in the project) against OSV.dev (GitHub + RubySec advisories)
+        npm: true             # package-lock.json, npm-shrinkwrap.json, yarn.lock, pnpm-lock.yaml
+        python: true          # requirements*.txt (pinned lines), poetry.lock, Pipfile.lock
+        vendored_gems: true   # gems copied under vendor/ and gemspec dependencies pinned to one version
+        vendored_js: true     # JavaScript libraries copied into the project (jQuery, Bootstrap, CKEditor, ...)
+        assets: true          # Rails asset pipelines without a lockfile: import maps (config/importmap.rb),
+                              # CDN <script>/<link> tags, and JS/CSS inside asset gems (jquery-rails, bootstrap, ...)
+        runtimes: true        # pinned Ruby and Node.js versions against NVD, plus end-of-life dates
+        bundler_audit: true   # `bundle-audit check --update` on every Gemfile.lock (bundled with this gem)
+        npm_audit: true       # `npm audit --package-lock-only` on every package-lock.json (needs npm on PATH)
+        exposure: true        # works out whether the app really uses each vulnerable package
+        brakeman: true        # Brakeman static analysis of the app's own code (bundled with this gem)
+
+      bundler_audit:
+        update: true          # refresh the ruby-advisory-db before checking (`--update`)
+        ignore: []            # advisory ids passed to `--ignore`
+
+      python:
+        resolve: true         # work out what an unpinned requirements*.txt installs (transitive too) with
+                              # `pip install --dry-run --report` (installs nothing; needs python3 + pip >= 22.2)
+        timeout_minutes: 5
+
+      npm_audit:
+        omit_dev: false       # true = production dependencies only (`--omit=dev`; `--production` on npm 6)
+        timeout_minutes: 5
+
+      brakeman:
+        timeout_minutes: 60   # large apps can take 30+ minutes
+        json_file:            # use an existing `brakeman -f json` result instead of running it
+        extra_args: []        # passed to brakeman, e.g. ["--skip-files", "lib/legacy/"]
+
+      runtimes:
+        ruby:                 # exact versions when the project only pins a line, e.g. "3.2.3"
+        node:                 # e.g. "20.20.2"
+
+      paths:
+        exclude: []           # glob patterns to leave out, e.g. ["spec/fixtures/**", "test/**"]
+
+      # Advisories accepted for now. They stay in the report, marked ignored, and never fail the run.
+      ignore: []
+      #  - id: CVE-2024-12345
+      #    reason: "Only used in the admin export, which is behind VPN"
+      #    until: 2027-03-31   # optional; after this date it counts again
+
+      report:
+        formats: [html, md, json]
+        output: exposure-audit-report   # directory, relative to the project root
+        full_package_list: true         # list every package checked, not only the vulnerable ones
+        recent_days: 30                 # "newly published": advisories published in the last N days
+        history: true                   # keep history.json in the report folder, for "new since last run" / "fixed since last run"
+
+      # Exit with status 1 when an open, not-ignored finding is at or above this severity.
+      fail_on: none   # none | low | moderate | high | critical
+
+      # Scheduled runs. Off by default. Turn on, then run `exposure_audit schedule install`
+      # (adds one line to your crontab for this project, or Task Scheduler tasks on Windows;
+      # `schedule remove` takes it out).
+      schedule:
+        enabled: false
+        cron: "0 8,18 * * *"            # minute hour day month weekday: 8 AM and 6 PM every day
+        log: log/exposure_audit.log     # where scheduled runs write their output
+        args: []                        # extra arguments for the scheduled `exposure_audit scan`
+    YAML
+
+    DEFAULTS = {
+      "scans" => SCANS.map { |s| [s, true] }.to_h,
+      "bundler_audit" => { "update" => true, "ignore" => [] },
+      "npm_audit" => { "omit_dev" => false, "timeout_minutes" => 5 },
+      "brakeman" => { "timeout_minutes" => 60, "json_file" => nil, "extra_args" => [] },
+      "runtimes" => { "ruby" => nil, "node" => nil },
+      "paths" => { "exclude" => [] },
+      "ignore" => [],
+      "report" => { "formats" => %w[html md json], "output" => "exposure-audit-report", "full_package_list" => true,
+                    "recent_days" => 30, "history" => true },
+      "python" => { "resolve" => true, "timeout_minutes" => 5 },
+      "fail_on" => "none",
+      "schedule" => { "enabled" => false, "cron" => "0 8,18 * * *", "log" => "log/exposure_audit.log", "args" => [] }
+    }.freeze
+
+    attr_reader :data, :path
+
+    def self.load(root, path = nil)
+      file = path || File.join(root, FILE_NAME)
+      raw = File.exist?(file) ? Compat.yaml_load(File.read(file, encoding: "UTF-8"), [Date]) || {} : {}
+      raise Error, "#{file}: expected a mapping at the top" unless raw.is_a?(Hash)
+
+      new(raw, File.exist?(file) ? file : nil)
+    rescue Psych::SyntaxError => e
+      raise Error, "#{file}: #{e.message}"
+    end
+
+    def initialize(raw = {}, path = nil)
+      @path = path
+      @data = deep_merge(Marshal.load(Marshal.dump(DEFAULTS)), raw)
+      validate!
+    end
+
+    def scan?(name)
+      @data["scans"][name.to_s] ? true : false
+    end
+
+    def disable(name)
+      raise Error, "unknown scan: #{name} (#{SCANS.join(', ')})" unless SCANS.include?(name.to_s)
+
+      @data["scans"][name.to_s] = false
+    end
+
+    def enable(name)
+      raise Error, "unknown scan: #{name} (#{SCANS.join(', ')})" unless SCANS.include?(name.to_s)
+
+      @data["scans"][name.to_s] = true
+    end
+
+    def [](key)
+      @data[key.to_s]
+    end
+
+    # A string setting, or nil when blank.
+    def dig_s(*keys)
+      v = @data.dig(*keys.map(&:to_s))
+      v.nil? || v.to_s.strip.empty? ? nil : v.to_s
+    end
+
+    def fail_on
+      @data["fail_on"].to_s.downcase
+    end
+
+    # { "CVE-…" => reason } for ignore entries still in force today.
+    def ignores(today = Date.today)
+      Array(@data["ignore"]).each_with_object({}) do |e, out|
+        next unless e.is_a?(Hash) && e["id"]
+
+        until_date = e["until"].is_a?(Date) ? e["until"] : (Date.parse(e["until"].to_s) rescue nil)
+        next if until_date && until_date < today
+
+        out[e["id"].to_s] = [e["reason"], until_date && "until #{until_date}"].compact.join(" — ")
+      end
+    end
+
+    def excluded?(path)
+      Array(@data.dig("paths", "exclude")).any? do |g|
+        g = g.to_s
+        # "dir/**" means everything under dir; other patterns are globs ("**/fixtures/*.lock").
+        (g.end_with?("/**") && path.start_with?(g[0..-3])) || File.fnmatch(g, path, File::FNM_PATHNAME | File::FNM_EXTGLOB)
+      end
+    end
+
+    private
+      def validate!
+        unknown = @data["scans"].keys - SCANS
+        raise Error, "unknown scan(s) in config: #{unknown.join(', ')} (known: #{SCANS.join(', ')})" if unknown.any?
+        raise Error, "fail_on must be one of #{SEVERITIES.join(', ')}" unless SEVERITIES.include?(fail_on)
+
+        bad = Array(@data.dig("report", "formats")) - %w[html md json]
+        raise Error, "unknown report format(s): #{bad.join(', ')} (html, md, json)" if bad.any?
+      end
+
+      def deep_merge(base, over)
+        over.each do |k, v|
+          base[k.to_s] = base[k.to_s].is_a?(Hash) && v.is_a?(Hash) ? deep_merge(base[k.to_s], v) : v
+        end
+        base
+      end
+  end
+end

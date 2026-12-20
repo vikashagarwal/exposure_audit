@@ -1,0 +1,5 @@
+source "https://rubygems.org"
+gem "rails", "7.0.8"
+gem "importmap-rails"
+gem "jquery-rails"
+gem "bootstrap-sass"

@@ -1,0 +1,366 @@
+# frozen_string_literal: true
+
+module ExposureAudit
+  # Works out whether the app really uses a vulnerable package:
+  #   Yes           the app's own code loads it, and it ships (not dev/test only)
+  #   Likely        it ships, but only inside another package the app uses (or is declared but not imported)
+  #   Unlikely      only development / test tooling, build tools or CI use it
+  #   Needs review  cannot tell from the code (runtimes, unpinned Python, unknown structure)
+  class Exposure
+    CODE_DIRS_RUBY = %w[app lib config engines components packs vendor/gems vendor/plugins].freeze
+    SOURCE_GLOBS_JS = %w[*.js *.jsx *.ts *.tsx *.mjs *.cjs *.vue *.svelte *.erb].freeze
+    # A lockfile under one of these folders belongs to a maintenance, CI or build script, not the running app.
+    TOOLING_DIR = %r{(\A|/)(script|scripts|bin|tools?|ops|deploy|\.claude|\.github|\.circleci|docs?|spec|test|tests|e2e|cypress|playwright)(/|\z)}.freeze
+    # npm packages that only run at build, lint or test time: what they pull in does not ship to browsers.
+    BUILD_TOOL = /\A(eslint|@eslint\/|@typescript-eslint\/|webpack|@webpack-cli\/|babel|@babel\/|rimraf|jest|@jest\/|typescript|ts-node|sass|node-sass|postcss|autoprefixer|gulp|grunt|karma|mocha|chai|prettier|stylelint|terser|uglify|rollup|@rollup\/|vite|esbuild|nodemon|@types\/|critical|puppeteer|cypress|playwright|@playwright\/|nyc|husky|lint-staged|css-loader|style-loader|sass-loader|babel-loader|mini-css-extract-plugin|html-webpack-plugin|copy-webpack-plugin|clean-webpack-plugin|cross-env|npm-run-all|concurrently|patch-package|@svgr\/)/.freeze
+    # Words too common to prove the app calls the vulnerable part.
+    GENERIC_SYMBOLS = %w[Object.prototype Array.prototype Function.prototype __proto__ prototype constructor innerHTML
+                         document.write eval JSON.parse toString valueOf undefined function hasOwnProperty].freeze
+    # Files that are themselves a library copy or a built bundle, not code the app's developers wrote.
+    LIBRARY_FILE = %r{(\A|/)(vendor|node_modules|dist|build|public/packs|public/assets|archive|plugins|libs?/js|libs|third[-_]?party|spec|test|__tests__)/|[.-]min\.js\z|\.bundle\.|\.chunk\.|\.map\z}.freeze
+
+    def initialize(source, manifests)
+      @source = source
+      @manifests = manifests
+      @groups = manifests.select { |m| m.respond_to?(:gem_groups) }.map { |m| [m.path, m.gem_groups] }.to_h
+      @rails_bundler_require = !source.grep("Bundler\\.require", dirs: ["config"], limit: 1).empty?
+      @by_lockfile = manifests.map { |m| [m.path, m.packages.group_by(&:name)] }.to_h
+    end
+
+    def assess(finding)
+      return runtime(finding) if finding.kind == :runtime
+      return { verdict: "Yes", reason: "Brakeman found this in the app's own code.", evidence: [] } if finding.kind == :code
+
+      results = finding.affects.map { |a| assess_one(a) }
+      base = results.min_by { |r| EXPOSURE_ORDER.fetch(r[:verdict], 2) } || { verdict: "Needs review", reason: "", evidence: [] }
+      named_code_check(finding, base)
+    end
+
+    # Names of the vulnerable code the advisory mentions: `Foo::Bar`, `obj.method()`, `getSemanticHTML`.
+    def named_symbols(finding)
+      text = "#{finding.summary}\n#{finding.details}"
+      pkgs = finding.affects.map { |a| a[:package].to_s.downcase }
+      ticked = text.scan(/`([^`\n]{3,80})`/).flatten
+      consts = text.scan(/\b([A-Z][a-zA-Z0-9]+(?:::[A-Z][a-zA-Z0-9]+)+)\b/).flatten
+      (ticked + consts).map { |t| t.strip.sub(/\(.*\)\z/, "") }.select do |t|
+        t =~ /\A[A-Za-z_$][\w$]*(?:(?:::|\.|#)[A-Za-z_$][\w$]*)*\z/ && !pkgs.include?(t.downcase) &&
+          (t.include?("::") || t.include?(".") || t.include?("#") || t.length >= 8) &&
+          !GENERIC_SYMBOLS.include?(t) && !GENERIC_SYMBOLS.include?(t.split(/\.|#/).last)
+      end.uniq.first(6)
+    end
+
+    private
+      # When the advisory names the vulnerable function or class, look for it in the app's own code:
+      # found -> really exposed (with the line); not found -> the package is there but the app does not call it.
+      def named_code_check(finding, base)
+        return base unless finding.kind == :package && %w[Yes Likely].include?(base[:verdict])
+
+        symbols = named_symbols(finding)
+        return base if symbols.empty?
+
+        ruby = finding.affects.any? { |a| a[:ecosystem] == "RubyGems" }
+        hits = symbols.flat_map do |sym|
+          # The whole name (`_.flatten`, `jQuery.globalEval`); the last part alone only when it is long and
+          # distinctive (`drilldown.breadcrumbs` set as an option is written `breadcrumbs:`).
+          last = sym.split(/\.|#|::/).last.to_s
+          pattern = if sym.include?("::") || ruby
+            "(^|[^A-Za-z0-9_$])#{Regexp.escape(sym.sub('#', '.'))}([^A-Za-z0-9_$]|$)"
+          elsif sym =~ /\A[A-Z_$]/ && sym.include?(".")
+            # a call: jQuery.extend(...), _.flatten(...)
+            "(^|[^A-Za-z0-9_$.])#{Regexp.escape(sym)}[[:space:]]*\\("
+          elsif last.length >= 6
+            # an option: drilldown.breadcrumbs / closeText -> `breadcrumbs:` / `closeText:` in an object
+            "(^|[^A-Za-z0-9_$])['\"]?#{Regexp.escape(last)}['\"]?[[:space:]]*:"
+          end
+          next [] unless pattern
+
+          vendored = finding.affects.any? { |a| a[:origin] == :vendored_js }
+          dirs = if ruby then %w[app lib config]
+          elsif vendored then ["."]
+          else finding.affects.map { |a| File.dirname(a[:lockfile].to_s) }.uniq
+          end
+          globs = ruby ? ["*.rb", "*.erb", "*.rake"] : SOURCE_GLOBS_JS
+          @source.grep(pattern, dirs: dirs, globs: globs, limit: 80)
+                 .reject { |path, _, _| path =~ LIBRARY_FILE || path =~ TOOLING_DIR || library_copy?(path) }
+                 .first(3)
+                 .map { |h| h + [sym] }
+        end
+        names = symbols.map { |x| "`#{x}`" }.join(", ")
+        # A copied library: only a copy that pages load (a view, layout or asset list refers to it) counts.
+        if hits.any? && finding.affects.all? { |a| a[:origin] == :vendored_js } &&
+           Array(base[:evidence]).none? { |p, _, _| p =~ %r{\A(app/views|app/helpers|config/)|\.html?\z} }
+          hits = []
+        end
+        if hits.any?
+          used = hits.map(&:last).uniq.map { |x| "`#{x}`" }.join(", ")
+          { verdict: "Yes", reason: "The advisory names #{names}; the app's own code uses #{used}. #{base[:reason]}".strip,
+            evidence: hits.map { |path, line, text, _| [path, line, text] }.first(5), named: symbols }
+        elsif base[:verdict] == "Yes"
+          { verdict: "Likely", reason: "The app loads the package, but its own code does not call #{names}, the part the advisory names. #{base[:reason]}".strip,
+            evidence: base[:evidence], named: symbols }
+        else
+          base.merge(reason: "#{base[:reason]} The app's own code does not call #{names}, the part the advisory names.".strip, named: symbols)
+        end
+      end
+
+      # A file the vendored-JS scan recognised as a library, or named like one (jquery.foo.js, bootstrap.js).
+      def library_copy?(path)
+        @library_files ||= @manifests.select { |m| m.kind == :vendored_js }.flat_map(&:packages).flat_map do |p|
+          p.note.to_s.sub(/\Afound in /, "").sub(/ \(and more\)\z/, "").split(", ")
+        end.map { |x| [x, true] }.to_h
+        return true if @library_files[path]
+
+        base = File.basename(path)
+        VendoredJs::LIBRARIES.any? { |name, hint, _| base =~ hint && base.downcase.start_with?(name.sub(%r{\A@[^/]+/}, "").split(".").first.to_s[0, 5]) }
+      end
+
+      def assess_one(affect)
+        case affect[:origin]
+        when :vendored_js then vendored_js(affect)
+        when :importmap then importmap(affect)
+        when :cdn then cdn(affect)
+        when :asset_gem then asset_gem(affect)
+        when :vendored_gem then { verdict: "Likely", reason: "A gem copied into the project (#{affect[:lockfile]}).", evidence: [] }
+        when :rails2_config then rails2_config(affect)
+        else
+          case affect[:ecosystem]
+          when "RubyGems" then gem(affect)
+          when "npm" then npm(affect)
+          when "PyPI" then python(affect)
+          else { verdict: "Needs review", reason: "", evidence: [] }
+          end
+        end
+      end
+
+      def gem(a)
+        name = a[:package]
+        dir = File.dirname(a[:lockfile])
+        groups = @groups.fetch(a[:lockfile], {})
+        g = groups[name]
+        if a[:dev] == true
+          if g && g[:groups].include?(:assets)
+            return { verdict: "Unlikely", reason: "Only in the Gemfile's assets group, which Rails 3.1/3.2 loads to build assets, not when the app runs.", evidence: [] }
+          end
+          return { verdict: "Unlikely", reason: "Only in the development/test groups#{via(a)}.", evidence: [] }
+        end
+        if dir =~ TOOLING_DIR
+          return { verdict: "Unlikely", reason: "Only in #{a[:lockfile]}, a Gemfile for a script or tooling, not the running app.", evidence: [] }
+        end
+
+        if a[:direct]
+          if g && g[:require_false]
+            hits = grep_ruby_require(name, dir)
+            return hits.empty? ? { verdict: "Likely", reason: "In the Gemfile with require: false; no require of it found in the app's code.", evidence: [] }
+                               : { verdict: "Yes", reason: "In the Gemfile and required by the app's code.", evidence: hits }
+          end
+          if bundler_require?(dir)
+            return { verdict: "Yes", reason: "In the Gemfile's runtime groups, so Bundler.require loads it when the app boots.",
+                     evidence: grep_ruby_require(name, dir).first(3) }
+          end
+
+          hits = grep_ruby_require(name, dir)
+          return hits.empty? ? { verdict: "Likely", reason: "A direct runtime dependency; no require of it found.", evidence: [] }
+                             : { verdict: "Yes", reason: "Required by the app's code.", evidence: hits }
+        end
+        roots = roots_of(a[:lockfile], name)
+        runtime_roots = roots.reject { |r| (groups.dig(r, :groups) || [:default]).all? { |x| Lockfiles::NON_RUNTIME_GROUPS.include?(x) } }
+        if runtime_roots.any?
+          { verdict: "Likely", reason: "Ships inside #{list(runtime_roots)}, which the app uses; the app does not load it directly.", evidence: [] }
+        elsif roots.any?
+          { verdict: "Unlikely", reason: "Only pulled in by development/test gems: #{list(roots)}.", evidence: [] }
+        else
+          { verdict: "Likely", reason: "A runtime dependency#{via(a)}.", evidence: [] }
+        end
+      end
+
+      def npm(a)
+        name = a[:package]
+        dir = File.dirname(a[:lockfile])
+        return { verdict: "Unlikely", reason: "Only a development dependency (build, test or lint tooling)#{via(a)}.", evidence: [] } if a[:dev] == true
+        if dir =~ TOOLING_DIR
+          return { verdict: "Unlikely", reason: "Only used by the script or tooling in #{dir}, which is not part of the running app.", evidence: [] }
+        end
+        if a[:direct] && name =~ BUILD_TOOL
+          return { verdict: "Unlikely", reason: "#{name} is a build, lint or test tool: it runs when assets are built and does not ship.", evidence: [] }
+        end
+
+        if a[:direct]
+          hits = grep_js_import(name, dir)
+          return { verdict: "Yes", reason: "Imported by the app's JavaScript (#{dir == '.' ? 'project root' : dir}).", evidence: hits } unless hits.empty?
+
+          return { verdict: "Likely", reason: "A declared dependency in #{File.join(dir, 'package.json').sub(%r{\A\./}, '')}; no direct import found (it may be used by the build or loaded globally).", evidence: [] }
+        end
+        roots = roots_of(a[:lockfile], name)
+        if roots.any? && roots.all? { |r| r =~ BUILD_TOOL }
+          { verdict: "Unlikely", reason: "Only build, lint or test tools pull it in (#{list(roots)}): it runs when assets are built and does not ship.", evidence: [] }
+        elsif roots.any?
+          shipped = roots.reject { |r| r =~ BUILD_TOOL }
+          { verdict: "Likely", reason: "Ships inside #{list(shipped)}#{a[:dev].nil? ? '' : ' (a production dependency)'}.", evidence: [] }
+        else
+          { verdict: "Likely", reason: "A production dependency#{via(a)}.", evidence: [] }
+        end
+      end
+
+      def python(a)
+        mod = a[:package].downcase.tr("-", "_")
+        hits = @source.grep("^\\s*(import|from)\\s+#{Regexp.escape(mod)}(\\.|\\s|$)", dirs: [File.dirname(a[:lockfile])], globs: ["*.py"], limit: 5)
+        return { verdict: "Unlikely", reason: "Only in a development/test requirements file.", evidence: [] } if a[:dev] == true
+        if File.dirname(a[:lockfile]) =~ TOOLING_DIR
+          return { verdict: "Unlikely", reason: "Only used by the script or tooling in #{File.dirname(a[:lockfile])}, which is not part of the running app.", evidence: [] }
+        end
+        return { verdict: "Yes", reason: "Imported by the project's Python code.", evidence: hits } unless hits.empty?
+
+        { verdict: "Needs review", reason: "Installed for the Python code in #{File.dirname(a[:lockfile])}; not imported directly (it may come in underneath another package).", evidence: [] }
+      end
+
+      # A copied library matters only if a page loads it: look for its file name in layouts, views,
+      # helpers, asset lists and other JS (bundles are referenced by name without their build number).
+      def vendored_js(a)
+        files = a[:note].to_s.sub(/\Afound in /, "").sub(/ \(and more\)\z/, "").split(", ")
+        refs = files.flat_map { |f| file_references(f) + include_references(f) }.uniq.first(4)
+        what = "#{a[:package]} #{a[:version]}"
+        if refs.empty?
+          { verdict: "Unlikely", reason: "A copy of #{what} sits in the project (#{files.first(2).join(', ')}), but no layout, view, asset list or script refers to it, so no page appears to load it. Delete it if it is unused.", evidence: [] }
+        else
+          { verdict: "Likely", reason: "A copy of #{what} is loaded by the app: #{refs.map { |p, l, _| "#{p}:#{l}" }.first(2).join(', ')} refers to it, so it ships to browsers.", evidence: refs }
+        end
+      end
+
+      # Rails 2.x without Bundler: RAILS_GEM_VERSION and config.gem in config/environment.rb load at boot.
+      def rails2_config(a)
+        note = a[:note].to_s
+        if note.start_with?("RAILS_GEM_VERSION")
+          { verdict: "Yes", reason: "The app runs on Rails #{a[:version]}: #{note} loads #{a[:package]} when it boots.", evidence: [] }
+        elsif note.include?(":lib => false")
+          { verdict: "Likely", reason: "Declared with config.gem and :lib => false (#{a[:lockfile]}): installed for the app but not loaded at boot.", evidence: [] }
+        else
+          { verdict: "Yes", reason: "Declared with config.gem in #{a[:lockfile]}, which Rails 2 loads when the app boots.", evidence: [] }
+        end
+      end
+
+      def importmap(a)
+        hits = grep_js_import(a[:package], ".")
+        return { verdict: "Yes", reason: "Pinned in the import map and imported by the app's JavaScript, so browsers load it.", evidence: hits } unless hits.empty?
+
+        { verdict: "Likely", reason: "Pinned in the import map (#{a[:lockfile]}); no import of it found, but a pin is served to browsers and may be preloaded.", evidence: [] }
+      end
+
+      def cdn(a)
+        places = a[:note].to_s.sub(/\Aloaded from a CDN in /, "").split(", ")
+        pages = places.select { |p| p =~ %r{(\A|/)app/(views|helpers|javascript|assets/javascripts|assets/stylesheets|frontend|components)/|\A public/[^/]+\.html|\.html?:}x && p !~ %r{(\A|/)vendor/} }
+        ev = places.first(3).map { |p| f, l = p.split(":"); [f, l.to_i, "loads #{a[:package]} #{a[:version]} from a CDN"] }
+        if pages.any?
+          { verdict: "Yes", reason: "The app loads #{a[:package]} #{a[:version]} straight from a CDN (#{pages.first(2).join(', ')}).", evidence: ev }
+        else
+          { verdict: "Likely", reason: "Loaded from a CDN in #{places.first(2).join(', ')}.", evidence: ev }
+        end
+      end
+
+      # Asset-gem libraries reach pages through Sprockets/Propshaft: `//= require jquery3`, `*= require bootstrap`,
+      # `@import "bootstrap"`, or javascript_include_tag / stylesheet_link_tag.
+      def asset_gem(a)
+        return { verdict: "Unlikely", reason: "Ships inside #{Array(a[:parents]).first}, which is only in the development/test groups.", evidence: [] } if a[:dev] == true
+
+        names = [a[:package].sub(%r{\A@[^/]+/}, ""), Array(a[:parents]).first.to_s.sub(/-(rails|sass|source)\z/, "")].uniq.reject(&:empty?)
+        alt = names.map { |n| Regexp.escape(n) }.join("|")
+        re = "(require(_tree)?[[:space:]]+['\"]?(#{alt})[0-9a-z_./-]*|@import[[:space:]]+['\"]?~?(#{alt})|@use[[:space:]]+['\"]?(#{alt})|(javascript_include_tag|stylesheet_link_tag)[[:space:](]+['\"](#{alt}))"
+        hits = @source.grep(re, dirs: ["."], globs: %w[*.js *.coffee *.css *.scss *.sass *.erb *.haml *.slim], limit: 20)
+                      .reject { |p, _, _| p =~ %r{(\A|/)(node_modules|spec|test|vendor/bundle)/} }.first(4)
+        if hits.any?
+          { verdict: "Yes", reason: "Ships inside the #{Array(a[:parents]).first} gem, and the app's asset files load it.", evidence: hits }
+        else
+          { verdict: "Likely", reason: "Ships inside the #{Array(a[:parents]).first} gem; no require or @import of it found in the app's assets.", evidence: [] }
+        end
+      end
+
+      REF_GLOBS = %w[*.erb *.haml *.slim *.html *.rb *.yml *.yaml *.js *.jsx *.ts *.tsx *.json *.css *.scss].freeze
+
+      # Lines outside the file itself that mention its name (minus .js/.min and a numeric build suffix).
+      def file_references(path)
+        key = File.basename(path).sub(/\.js\z/, "").sub(/[.-]min\z/, "").sub(/_\d{5,}\z/, "")
+        return [] if key.length < 4 || %w[index main app jquery bundle].include?(key.downcase)
+
+        @ref_cache ||= {}
+        dir = File.dirname(path)
+        parent = File.basename(dir)
+        @ref_cache[path] ||= @source.grep("(^|[/'\"= ])#{Regexp.escape(key)}([._-]min)?(_[0-9\#{}A-Za-z_]*)?([.-]min)?\\.js", dirs: ["."], globs: REF_GLOBS, limit: 200)
+                                    .reject { |p, _, t| p == path || t =~ %r{\A\s*(#|//|\*|<!--|/\*)} || p =~ %r{(\A|/)(node_modules|spec|test|\.claude|docs?)/|\.map\z} }
+                                    .select { |p, _, t| t.include?("#{parent}/") || File.dirname(p) == dir }
+                                    .first(4)
+      end
+
+      RAILS_DEFAULT_JS = %w[prototype effects dragdrop controls].freeze
+
+      # Loads by name without ".js", as Rails helpers and Sprockets write them: javascript_include_tag "prototype"
+      # (Rails 1-3.0, public/javascripts), `//= require jquery.ui.all` (Sprockets, Rails 3.1+), and
+      # javascript_include_tag :defaults / :all, which load public/javascripts' Prototype files or every file there.
+      def include_references(path)
+        key = File.basename(path).sub(/\.js\z/, "")
+        return [] if key.length < 3
+
+        @include_cache ||= {}
+        @include_cache[path] ||= begin
+          k = Regexp.escape(key)
+          hits = @source.grep("(javascript_include_tag|=\\s*require).*['\" /(]#{k}(\\.js)?(['\" ,)]|$)", dirs: ["."], globs: REF_GLOBS, limit: 50)
+                        .reject { |p, _, _| p == path || p =~ %r{(\A|/)(node_modules|spec|test|\.claude|docs?)/} }
+          if path =~ %r{(\A|/)public/javascripts/[^/]+\z}
+            kind = RAILS_DEFAULT_JS.include?(key) ? "(defaults|all)" : "all"
+            hits += @source.grep("javascript_include_tag\\s*\\(?\\s*:#{kind}", dirs: ["."], globs: REF_GLOBS, limit: 5)
+          end
+          hits.uniq.first(4)
+        end
+      end
+
+      def runtime(_f)
+        { verdict: "Likely", reason: "The app runs on this version. Whether it is really exposed depends on whether it uses the affected feature: read the advisory.", evidence: [] }
+      end
+
+      # Rails loads every gem in the default group at boot when config/application.rb calls Bundler.require.
+      def bundler_require?(dir)
+        @bundler_require ||= {}
+        return @bundler_require[dir] if @bundler_require.key?(dir)
+
+        app = dir == "." ? "config/application.rb" : File.join(dir, "config/application.rb")
+        @bundler_require[dir] = (@source.read(app).to_s =~ /^\s*Bundler\.require/) ? true : (dir == "." && @rails_bundler_require)
+      end
+
+      def grep_ruby_require(name, dir)
+        dirs = CODE_DIRS_RUBY.map { |d| dir == "." ? d : File.join(dir, d) } + [dir == "." ? "config.ru" : File.join(dir, "config.ru")]
+        @source.grep("require\\s*\\(?\\s*['\"]#{Regexp.escape(name)}(/[^'\"]*)?['\"]", dirs: dirs, globs: ["*.rb", "*.ru", "*.rake"], limit: 5)
+      end
+
+      def grep_js_import(name, dir)
+        n = Regexp.escape(name)
+        re = "(from\\s+['\"]#{n}(/[^'\"]*)?['\"]|require\\(\\s*['\"]#{n}(/[^'\"]*)?['\"]\\s*\\)|import\\s*\\(?\\s*['\"]#{n}(/[^'\"]*)?['\"])"
+        @source.grep(re, dirs: [dir], globs: SOURCE_GLOBS_JS, limit: 5)
+      end
+
+      # The packages the project declares itself that (directly or through others) pull this one in.
+      def roots_of(lockfile, name)
+        index = @by_lockfile[lockfile] || {}
+        seen = {}
+        roots = []
+        queue = [name]
+        until queue.empty? || seen.size > 2000
+          n = queue.shift
+          next if seen[n]
+
+          seen[n] = true
+          Array(index[n]).each do |p|
+            roots << p.name if p.direct && p.name != name
+            queue.concat(Array(p.parents))
+          end
+        end
+        roots.uniq
+      end
+
+      def via(a)
+        p = Array((@by_lockfile[a[:lockfile]] || {})[a[:package]]).flat_map { |x| Array(x.parents) }.uniq
+        p.empty? ? "" : " (via #{list(p)})"
+      end
+
+      def list(names)
+        names.size > 3 ? "#{names.first(3).join(', ')} and #{names.size - 3} more" : names.join(", ")
+      end
+  end
+end

@@ -1,0 +1,65 @@
+# frozen_string_literal: true
+
+# exposure_audit: lists the open vulnerabilities a project's packages, runtimes and code are exposed
+# to, says for each whether the app really uses the vulnerable part, and writes a report.
+module ExposureAudit
+  class Error < StandardError; end
+
+  # Runs on Ruby 2.3 and newer, so a few newer conveniences are written out here instead.
+  module Compat
+    module_function
+
+    # A Struct built with keyword arguments (Struct's own keyword_init: needs Ruby 2.5).
+    def kw_struct(*fields, &block)
+      Struct.new(*fields) do
+        define_method(:initialize) do |**kw|
+          unknown = kw.keys - fields
+          raise ArgumentError, "unknown keyword: #{unknown.join(', ')}" unless unknown.empty?
+
+          super(*fields.map { |f| kw[f] })
+        end
+        class_eval(&block) if block
+      end
+    end
+
+    # YAML.safe_load with dates and aliases allowed (keyword arguments arrived with Psych 3.1, Ruby 2.6).
+    # Older Psych takes a positional list and would read the keywords as one, so ask the method what it takes.
+    def yaml_load(text, classes = [])
+      if YAML.method(:safe_load).parameters.any? { |_, name| name == :permitted_classes }
+        YAML.safe_load(text, permitted_classes: classes, aliases: true)
+      else
+        YAML.safe_load(text, classes, [], true)
+      end
+    end
+
+    # ERB with "-" trim mode (keyword arguments arrived with Ruby 2.6; the positional form warns from 3.1).
+    def erb(template)
+      if ERB.instance_method(:initialize).parameters.assoc(:key)
+        ERB.new(template, trim_mode: "-")
+      else
+        ERB.new(template, nil, "-")
+      end
+    end
+  end
+end
+
+require_relative "exposure_audit/version"
+require_relative "exposure_audit/package"
+require_relative "exposure_audit/finding"
+require_relative "exposure_audit/config"
+require_relative "exposure_audit/source"
+require_relative "exposure_audit/lockfiles"
+require_relative "exposure_audit/vendored_js"
+require_relative "exposure_audit/assets"
+require_relative "exposure_audit/http"
+require_relative "exposure_audit/cvss"
+require_relative "exposure_audit/osv"
+require_relative "exposure_audit/runtimes"
+require_relative "exposure_audit/exposure"
+require_relative "exposure_audit/tools"
+require_relative "exposure_audit/history"
+require_relative "exposure_audit/scanner"
+require_relative "exposure_audit/report"
+require_relative "exposure_audit/schedule"
+require_relative "exposure_audit/cli"
+require_relative "exposure_audit/railtie" if defined?(Rails::Railtie)

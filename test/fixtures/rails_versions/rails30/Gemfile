@@ -1,0 +1,6 @@
+source 'http://rubygems.org'
+
+gem 'rails', '3.0.20'
+gem 'sqlite3'
+gem 'rspec', :group => :test
+gem 'ruby-debug', :groups => [:development, :test], :require => false

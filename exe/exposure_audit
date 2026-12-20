@@ -1,0 +1,11 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+$LOAD_PATH.unshift(File.expand_path("../lib", __dir__))
+require "exposure_audit"
+
+# Project files, git output and reports are UTF-8 whatever the console or locale says
+# (Windows code pages, cron with no LANG).
+Encoding.default_external = Encoding::UTF_8
+
+exit ExposureAudit::CLI.new(ARGV).run

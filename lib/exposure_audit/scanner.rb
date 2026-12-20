@@ -1,0 +1,211 @@
+# frozen_string_literal: true
+
+require "time"
+
+module ExposureAudit
+  # Runs every enabled scan over one project and returns a Result.
+  class Scanner
+    Result = Compat.kw_struct(:project, :source_label, :started_at, :finished_at, :config_path, :scans, :manifests,
+                              :packages, :findings, :runtimes, :notes, :history) do
+      def open_findings
+        findings.reject(&:ignored)
+      end
+
+      def counts
+        f = open_findings
+        {
+          total: f.size,
+          by_severity: SEVERITY_ORDER.keys.map { |s| [s, f.count { |x| x.severity == s }] }.to_h,
+          by_exposure: EXPOSURE_ORDER.keys.map { |e| [e, f.count { |x| x.exposure && x.exposure[:verdict] == e }] }.to_h,
+          by_kind: %i[package runtime code].map { |k| [k, f.count { |x| x.kind == k }] }.to_h,
+          ignored: findings.count(&:ignored),
+          packages: packages.size
+        }
+      end
+    end
+
+    def initialize(root, config, ref: nil, log: nil)
+      @source = Source.new(root, ref: ref)
+      @config = config
+      @log = log || ->(_msg) { }
+    end
+
+    def run
+      started = Time.now
+      notes = []
+      scans = {}
+      @log.call("Project: #{@source.root} — #{@source.label}")
+
+      manifests = Lockfiles.read_all(@source).reject { |m| @config.excluded?(m.path) }
+      manifests.each { |m| notes << "#{m.path}: #{m.error}" if m.error }
+      manifests = manifests.select { |m| wanted_manifest?(m) }
+      if @config.scan?(:python) && @config["python"]["resolve"]
+        added, note = Tools.python_resolve(@source, manifests, @config, log: @log)
+        notes << note if note
+        scans["pip_resolve"] = "#{added} packages" if added.positive?
+      end
+      packages = manifests.flat_map(&:packages)
+      @log.call("Read #{manifests.size} lockfiles/manifests: #{packages.size} packages")
+
+      if @config.scan?(:vendored_js)
+        js = VendoredJs.find(@source, @config)
+        @log.call("Vendored JavaScript: #{js.size} library versions")
+        manifests << Manifest.new(path: "(vendored JavaScript files)", kind: :vendored_js, packages: js, unpinned: [], error: nil) unless js.empty?
+        packages.concat(js)
+        scans["vendored_js"] = "#{js.size} library versions"
+      end
+
+      if @config.scan?(:assets)
+        extra = Assets.find(@source, manifests, @config)
+        extra.each { |m| manifests << m; packages.concat(m.packages) }
+        @log.call("Rails assets: #{extra.map { |m| m.packages.size }.inject(0, :+)} libraries from import maps, CDN tags and asset gems")
+        found = extra.map { |m| "#{m.kind} #{m.packages.size}" }.join(", ")
+        scans["assets"] = found.empty? ? "none found" : found
+      end
+
+      findings = []
+      osv_packages = packages.select { |p| p.version.to_s =~ /\d/ && Osv::ECOSYSTEMS.include?(p.ecosystem) }
+      unless osv_packages.empty?
+        begin
+          findings.concat(Osv.scan(osv_packages, log: @log))
+          scans["osv"] = "#{osv_packages.uniq(&:key).size} package versions"
+        rescue Error => e
+          notes << "OSV.dev lookup failed: #{e.message}"
+          scans["osv"] = "failed"
+        end
+      end
+
+      if @config.scan?(:vendored_js)
+        packages.select { |p| p.origin == :vendored_js && VendoredJs::NOT_IN_OSV[p.name] }.each do |p|
+          begin
+            others = []
+            findings.concat(Runtimes.nvd_package_findings(p, VendoredJs::NOT_IN_OSV[p.name], log: @log, others: others))
+            unless others.empty?
+              notes << "#{p.name} #{p.version} (#{p.lockfile}): NVD lists #{others.uniq.join('; ')} for other #{p.name} versions only; " \
+                       "older or newer copies are often affected too, so check them by hand."
+            end
+          rescue Error => e
+            notes << "NVD lookup for #{p.name} #{p.version} failed: #{e.message}"
+          end
+        end
+        packages.select { |p| p.origin == :vendored_js && VendoredJs::UNMAINTAINED[p.name] }.uniq(&:key).each do |p|
+          notes << "#{p.name} #{p.version} (#{p.lockfile}) is no longer maintained: its last release was #{VendoredJs::UNMAINTAINED[p.name]}, " \
+                   "so no fix will come for new advisories. Plan to replace it."
+        end
+      end
+
+      tool(:bundler_audit, scans, notes, findings) { Tools.bundler_audit(@source, manifests, @config, log: @log) } if @config.scan?(:bundler_audit) && @config.scan?(:gems)
+      tool(:npm_audit, scans, notes, findings) { Tools.npm_audit(@source, manifests, @config, log: @log) } if @config.scan?(:npm_audit) && @config.scan?(:npm)
+
+      runtimes = []
+      if @config.scan?(:runtimes)
+        pins = Runtimes.apply_overrides(Runtimes.detect(@source, manifests), @config)
+        pins.each do |pin|
+          info = { runtime: pin.runtime, version: pin.version, where: pin.where, exact: pin.exact?, eol: Runtimes.eol_info(pin), cves: 0 }
+          if pin.exact?
+            begin
+              found = Runtimes.nvd_findings(pin, log: @log)
+              found.each { |f| f.eol = info[:eol] }
+              findings.concat(found)
+              info[:cves] = found.size
+            rescue Error => e
+              notes << "NVD lookup for #{pin.runtime} #{pin.version} failed: #{e.message}"
+              info[:error] = e.message
+            end
+          else
+            info[:note] = "Only the #{pin.version} line is pinned, so CVEs were not checked. Set runtimes.#{pin.runtime} in #{Config::FILE_NAME} to the exact version."
+          end
+          runtimes << info
+        end
+        scans["runtimes"] = "#{pins.size} pinned versions"
+      end
+
+      tool(:brakeman, scans, notes, findings) { Tools.brakeman(@source, @config, log: @log) } if @config.scan?(:brakeman)
+
+      findings = merge(findings)
+      enrich(findings, packages)
+      if @config.scan?(:exposure)
+        exposure = Exposure.new(@source, manifests)
+        findings.each { |f| f.exposure ||= exposure.assess(f) }
+        scans["exposure"] = "done"
+      else
+        findings.each { |f| f.exposure ||= { verdict: "Needs review", reason: "Exposure check turned off.", evidence: [] } }
+      end
+      history = nil
+      if @config["report"]["history"]
+        history = History.new(File.expand_path(@config["report"]["output"].to_s, @source.root))
+        history.apply(findings, recent_days: @config["report"]["recent_days"].to_i)
+      else
+        since = Date.today - @config["report"]["recent_days"].to_i
+        findings.each do |f|
+          d = (Date.parse(f.published.to_s) rescue nil)
+          f.recent = d && d >= since
+        end
+      end
+      ignores = @config.ignores
+      findings.each { |f| f.ignored = f.all_ids.map { |i| ignores[i] }.compact.first }
+      findings.sort_by! { |f| [f.ignored ? 1 : 0, f.exposure_rank, f.is_new ? 0 : 1, f.severity_rank, f.kind == :code ? 1 : 0, f.primary_id] }
+
+      Result.new(project: @source.root, source_label: @source.label, started_at: started, finished_at: Time.now,
+                 config_path: @config.path, scans: scans, manifests: manifests, packages: packages, findings: findings,
+                 runtimes: runtimes, notes: notes, history: history)
+    end
+
+    private
+      def wanted_manifest?(m)
+        case m.kind
+        when :gemfile_lock then @config.scan?(:gems)
+        when :gemspec then @config.scan?(:vendored_gems)
+        when :npm, :yarn, :pnpm then @config.scan?(:npm)
+        when :requirements, :poetry, :pipfile then @config.scan?(:python)
+        else true
+        end
+      end
+
+      def tool(name, scans, notes, findings)
+        found, note = yield
+        findings.concat(found)
+        notes << note if note
+        scans[name.to_s] = note && found.empty? ? "not run / failed" : "#{found.size} advisories"
+      rescue StandardError => e
+        notes << "#{name} failed: #{e.class}: #{e.message[0, 200]}"
+        scans[name.to_s] = "failed"
+      end
+
+      # bundler-audit and npm audit only name the package: copy direct/dev/parents from the lockfile reading.
+      def enrich(findings, packages)
+        index = packages.group_by { |p| [p.lockfile, p.name.downcase, p.version] }
+        findings.each do |f|
+          f.affects.each do |a|
+            p = Array(index[[a[:lockfile], a[:package].to_s.downcase, a[:version]]]).first ||
+                packages.find { |x| x.lockfile == a[:lockfile] && x.name.downcase == a[:package].to_s.downcase }
+            next unless p
+
+            a[:direct] = p.direct if a[:direct].nil?
+            a[:dev] = p.dev if a[:dev].nil?
+            a[:parents] = p.parents if Array(a[:parents]).empty?
+            a[:origin] = p.origin if a[:origin].nil? || a[:origin] == :lockfile
+            a[:note] ||= p.note
+          end
+        end
+      end
+
+      # One finding per advisory: merges the same advisory reported by several scanners, lockfiles or ids.
+      def merge(findings)
+        merged = []
+        index = {}
+        findings.each do |f|
+          keys = f.kind == :code ? [f.id] : f.all_ids
+          target = keys.map { |k| index[k] }.compact.first
+          if target
+            target.merge!(f)
+          else
+            merged << f
+            target = f
+          end
+          target.all_ids.each { |k| index[k] = target }
+        end
+        merged
+      end
+  end
+end
