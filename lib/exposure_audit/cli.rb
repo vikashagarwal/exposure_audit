@@ -87,6 +87,7 @@ module ExposureAudit
           p.on("--node VERSION", "Exact Node.js version, when the project pins only a line") { |v| o[:node] = v }
           p.on("--no-history", "Do not read or update history.json (no new/fixed since last run)") { o[:no_history] = true }
           p.on("-q", "--quiet", "Only the summary") { o[:quiet] = true }
+          p.on("-v", "--version", "Print the version") { o[:version] = true }
           p.on("-h", "--help") { o[:help] = true }
         end
       end
@@ -94,6 +95,7 @@ module ExposureAudit
       def cmd_scan
         o = {}
         scan_parser(o).parse!(@argv)
+        return cmd_version if o[:version]
         return cmd_help if o[:help]
 
         root = File.expand_path(@argv.shift || ".")

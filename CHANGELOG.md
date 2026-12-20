@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.1.1 (2026-12-20)
+
+- `exposure_audit --version` (and `-v`) prints the version. It printed "version unknown".
+
+## 0.1.0 (2026-12-20)
 
 First version.
 

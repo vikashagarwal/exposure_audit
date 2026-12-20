@@ -211,6 +211,7 @@ exposure_audit help
 | `--ruby VERSION`, `--node VERSION` | exact runtime versions |
 | `--no-history` | do not read or write `history.json` |
 | `-q, --quiet` | only the summary |
+| `-v, --version` | print the version |
 
 In a Rails app that has the gem in its Gemfile:
 
