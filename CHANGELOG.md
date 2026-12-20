@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+Clearer exposure reasons (verdicts unchanged):
+
+- When a library is in several copied files or bundles, the reason names the copy a page loads first and lists the unused copies after it, instead of naming whichever file came first.
+- A copy that only server-side code uses, outside the folders a web app serves (for example a chart or PDF renderer under `lib/`), is described as running on the server, not as shipping to browsers.
+
 ## 0.2.0 (2026-12-20)
 
 Why 0.2.0 and not 0.1.2: this release adds scans (`bundled_js`, `github_actions`, `uv.lock`) and a report format (`sarif`), not only fixes, and the new scans are on by default, so the same project can show more findings than it did on 0.1.1. Nothing is removed and the config, options and report files of 0.1.x still work unchanged. A gem published to rubygems.org cannot be changed, so these changes need a new version; to keep 0.1.1's results, pin `exposure_audit "~> 0.1.1"` or turn the new scans off with `--skip bundled_js,github_actions`.

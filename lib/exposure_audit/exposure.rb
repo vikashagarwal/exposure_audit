@@ -228,26 +228,61 @@ module ExposureAudit
       # A copied library matters only if a page loads it: look for its file name in layouts, views,
       # helpers, asset lists and other JS (bundles are referenced by name without their build number).
       def vendored_js(a)
-        files = a[:note].to_s.sub(/\Afound in /, "").sub(/ \(and more\)\z/, "").split(", ")
-        refs = files.flat_map { |f| file_references(f) + include_references(f) }.uniq.first(4)
+        files = note_files(a)
         what = "#{a[:package]} #{a[:version]}"
+        loaded, unused, refs = split_by_use(files)
         if refs.empty?
           { verdict: "Unlikely", reason: "A copy of #{what} sits in the project (#{files.first(2).join(', ')}), but no layout, view, asset list or script refers to it, so no page appears to load it. Delete it if it is unused.", evidence: [] }
+        elsif server_side?(loaded, refs)
+          { verdict: "Likely", reason: "A copy of #{what} (#{loaded.first(2).join(', ')}) is used by #{ref_list(refs)}, outside the folders the web app serves, so it appears to run on the server (a script or tool) rather than in users' browsers.#{unused_note(unused)}", evidence: refs }
         else
-          { verdict: "Likely", reason: "A copy of #{what} is loaded by the app: #{refs.map { |p, l, _| "#{p}:#{l}" }.first(2).join(', ')} refers to it, so it ships to browsers.", evidence: refs }
+          { verdict: "Likely", reason: "A copy of #{what} is loaded by the app: #{ref_list(refs)} refers to #{loaded.first(2).join(', ')}, so it ships to browsers.#{unused_note(unused)}", evidence: refs }
         end
       end
 
       # A library compiled into a built bundle (found by its banner inside the bundle or its source map).
       def bundled_js(a)
-        files = a[:note].to_s.sub(/\Afound in /, "").sub(/ \(and more\)\z/, "").split(", ")
+        files = note_files(a)
         what = "#{a[:package]} #{a[:version]}"
-        refs = files.flat_map { |f| file_references(f) + include_references(f) }.uniq.first(4)
+        loaded, unused, refs = split_by_use(files)
         if refs.empty?
           { verdict: "Needs review", reason: "#{what} is compiled into #{files.first(2).join(', ')}. No view or script names that file, so check whether the build's own loader serves it or whether it is unused.", evidence: [] }
+        elsif server_side?(loaded, refs)
+          { verdict: "Likely", reason: "#{what} is compiled into #{loaded.first(2).join(', ')}, which #{ref_list(refs)} uses outside the folders the web app serves, so it appears to run on the server rather than in users' browsers.#{unused_note(unused)}", evidence: refs }
         else
-          { verdict: "Likely", reason: "#{what} is compiled into #{files.first(2).join(', ')}, which #{refs.map { |p, l, _| "#{p}:#{l}" }.first(2).join(', ')} loads, so it ships to browsers.", evidence: refs }
+          { verdict: "Likely", reason: "#{what} is compiled into #{loaded.first(2).join(', ')}, which #{ref_list(refs)} loads, so it ships to browsers.#{unused_note(unused)}", evidence: refs }
         end
+      end
+
+      def note_files(a)
+        a[:note].to_s.sub(/\Afound in /, "").sub(/ \(and more\)\z/, "").split(", ")
+      end
+
+      # The files something refers to (named first in the reason), the ones nothing refers to, and the references.
+      def split_by_use(files)
+        by_file = files.map { |f| [f, (file_references(f) + include_references(f)).uniq] }
+        loaded = by_file.reject { |_, r| r.empty? }.map(&:first)
+        [loaded, files - loaded, by_file.flat_map(&:last).uniq.first(4)]
+      end
+
+      def ref_list(refs)
+        refs.map { |p, l, _| "#{p}:#{l}" }.first(2).join(", ")
+      end
+
+      def unused_note(unused)
+        return "" if unused.empty?
+
+        n = unused.size
+        " #{n == 1 ? 'An unused copy' : "#{n} unused copies"} (#{unused.first(2).join(', ')}) also contain#{n == 1 ? 's' : ''} it."
+      end
+
+      # Folders a web app serves to browsers or renders pages from, and files that list or load browser assets.
+      SERVED = %r{(\A|/)(public|app/(assets|javascript|frontend|views|helpers|components)|vendor/assets|lib/assets)/|\A(config|src|client|frontend|static|assets|web)/|\.(erb|haml|slim|html?)\z}.freeze
+
+      # True when the copies and everything that uses them sit outside what the web app serves
+      # (for example a server-side PDF or chart renderer under lib/), so the code does not reach browsers.
+      def server_side?(loaded, refs)
+        !loaded.empty? && loaded.none? { |f| f =~ SERVED } && refs.none? { |p, _, _| p =~ SERVED }
       end
 
       # Rails 2.x without Bundler: RAILS_GEM_VERSION and config.gem in config/environment.rb load at boot.

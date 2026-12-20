@@ -244,4 +244,39 @@ class AdditionsTest < Minitest::Test
       assert_equal "Needs review", exp.assess(ExposureAudit::Finding.new(id: "GHSA-z", kind: :package, severity: "HIGH", affects: [gha]))[:verdict]
     end
   end
+  # The reason names the copy a page loads, not an unused one listed before it.
+  def test_reason_names_the_loaded_copy_first
+    files = { "public/js/archive/grid_123456-min.js" => "x", "public/js/grid/grid.full.min.js" => "x",
+              "app/views/layouts/app.html.erb" => "<script src='/js/grid/grid.full.min.js'></script>\n" }
+    with_files(files) do |src|
+      exp = ExposureAudit::Exposure.new(src, [])
+      a = { package: "dompurify", version: "2.0.7", ecosystem: "npm", lockfile: "public/js/archive/grid_123456-min.js", origin: :bundled_js,
+            note: "found in public/js/archive/grid_123456-min.js, public/js/grid/grid.full.min.js", fixed_in: [] }
+      r = exp.assess(ExposureAudit::Finding.new(id: "GHSA-a", kind: :package, severity: "HIGH", affects: [a]))
+      assert_equal "Likely", r[:verdict]
+      assert_match %r{\Adompurify 2\.0\.7 is compiled into public/js/grid/grid\.full\.min\.js, which app/views/layouts/app\.html\.erb:1 loads}, r[:reason]
+      assert_includes r[:reason], "An unused copy (public/js/archive/grid_123456-min.js) also contains it."
+    end
+  end
+
+  # A copy only a server-side tool uses (outside the served folders) is not described as shipping to browsers.
+  def test_server_only_copy_is_not_said_to_ship_to_browsers
+    files = { "lib/charts/chartlib.js" => "x", "lib/charts/render.js" => "var lib = 'lib/charts/chartlib.js';\n",
+              "lib/charts/image.rb" => "system('phantomjs', 'lib/charts/render.js')\n" }
+    with_files(files) do |src|
+      exp = ExposureAudit::Exposure.new(src, [])
+      a = { package: "highcharts", version: "4.0.4", ecosystem: "npm", lockfile: "lib/charts/chartlib.js", origin: :vendored_js,
+            note: "found in lib/charts/chartlib.js", fixed_in: [] }
+      r = exp.assess(ExposureAudit::Finding.new(id: "GHSA-b", kind: :package, severity: "HIGH", affects: [a]))
+      assert_equal "Likely", r[:verdict]
+      assert_includes r[:reason], "run on the server"
+      refute_includes r[:reason], "ships to browsers"
+      # The same copy under public/ is served to browsers.
+      a2 = a.merge(lockfile: "public/charts/chartlib.js", note: "found in public/charts/chartlib.js")
+      File.write(File.join(src.root, "public/charts/chartlib.js").tap { |f| FileUtils.mkdir_p(File.dirname(f)) }, "x")
+      File.write(File.join(src.root, "app/views/c.html.erb").tap { |f| FileUtils.mkdir_p(File.dirname(f)) }, "<script src='/charts/chartlib.js'></script>\n")
+      r2 = ExposureAudit::Exposure.new(ExposureAudit::Source.new(src.root), []).assess(ExposureAudit::Finding.new(id: "GHSA-c", kind: :package, severity: "HIGH", affects: [a2]))
+      assert_includes r2[:reason], "ships to browsers"
+    end
+  end
 end
