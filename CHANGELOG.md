@@ -6,6 +6,7 @@ Clearer exposure reasons (verdicts unchanged):
 
 - When a library is in several copied files or bundles, the reason names the copy a page loads first and lists the unused copies after it, instead of naming whichever file came first.
 - A copy that only server-side code uses, outside the folders a web app serves (for example a chart or PDF renderer under `lib/`), is described as running on the server, not as shipping to browsers.
+- A bundle a view loads under a build number written in ERB or Ruby (`grid<%= VERSION %>-min.js`, `grid_#{VERSION}.js`), or with the number right after the name (`grid12345678-min.js`), is now found as loaded instead of being reported as unused.
 
 ## 0.2.0 (2026-12-20)
 

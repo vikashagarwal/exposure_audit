@@ -334,16 +334,17 @@ module ExposureAudit
 
       REF_GLOBS = %w[*.erb *.haml *.slim *.html *.rb *.yml *.yaml *.js *.jsx *.ts *.tsx *.json *.css *.scss].freeze
 
-      # Lines outside the file itself that mention its name (minus .js/.min and a numeric build suffix).
+      # Lines outside the file itself that mention its name (minus .js/.min and a numeric build suffix, with or
+      # without "_"). A view may write the build number as ERB or Ruby interpolation: grid<%= VERSION %>-min.js.
       def file_references(path)
-        key = File.basename(path).sub(/\.js\z/, "").sub(/[.-]min\z/, "").sub(/_\d{5,}\z/, "")
+        key = File.basename(path).sub(/\.js\z/, "").sub(/[.-]min\z/, "").sub(/_?\d{5,}\z/, "")
         return [] if key.length < 4 || %w[index main app jquery bundle].include?(key.downcase)
 
         @ref_cache ||= {}
         dir = File.dirname(path)
         parent = File.basename(dir)
         # One search for every line that names a .js file, shared by all the copies; each name is matched in Ruby.
-        @ref_cache[path] ||= @source.grep_within("\\.js", "(^|[/'\"= ])#{Regexp.escape(key)}([._-]min)?(_[0-9\#{}A-Za-z_]*)?([.-]min)?\\.js", dirs: ["."], globs: REF_GLOBS, limit: 200, needle: key)
+        @ref_cache[path] ||= @source.grep_within("\\.js", "(^|[/'\"= ])#{Regexp.escape(key)}([._-]min)?(_[0-9\#{}A-Za-z_]*|_?(<%=?[^%]*%>|\#\\{[^}]*\\}|[0-9]{5,}))?([.-]min)?\\.js", dirs: ["."], globs: REF_GLOBS, limit: 200, needle: key)
                                     .reject { |p, _, t| p == path || t =~ %r{\A\s*(#|//|\*|<!--|/\*)} || p =~ %r{(\A|/)(node_modules|spec|test|\.claude|docs?)/|\.map\z} }
                                     .select { |p, _, t| t.include?("#{parent}/") || File.dirname(p) == dir }
                                     .first(4)

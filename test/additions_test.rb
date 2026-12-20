@@ -279,4 +279,29 @@ class AdditionsTest < Minitest::Test
       assert_includes r2[:reason], "ships to browsers"
     end
   end
+  # A bundle whose build number the view writes as ERB or Ruby interpolation, with or without "_", is loaded.
+  def test_bundle_loaded_under_a_build_number_written_in_erb
+    files = { "public/js/pkg/grid12345678-min.js" => "x", "public/js/pkg/tools_12345678-min.js" => "x",
+              "public/js/pkg/other12345678-min.js" => "x",
+              "app/views/layouts/app.html.erb" => "<script src=\"/js/pkg/grid<%=APP_VERSION-%>-min.js\"></script>\n" \
+                                                  "<script src=\"/js/pkg/tools_<%= APP_VERSION %>-min.js\"></script>\n",
+              "app/helpers/pkg_helper.rb" => "def other; \"/js/pkg/other\#{APP_VERSION}-min.js\"; end\n" }
+    with_files(files) do |src|
+      exp = ExposureAudit::Exposure.new(src, [])
+      %w[grid12345678 tools_12345678 other12345678].each do |name|
+        a = { package: "dompurify", version: "2.0.7", ecosystem: "npm", lockfile: "public/js/pkg/#{name}-min.js", origin: :bundled_js,
+              note: "found in public/js/pkg/#{name}-min.js", fixed_in: [] }
+        r = exp.assess(ExposureAudit::Finding.new(id: "GHSA-#{name}", kind: :package, severity: "HIGH", affects: [a]))
+        assert_equal "Likely", r[:verdict], name
+        refute_includes r[:reason], "unused", name
+      end
+      # A name that only starts the same ("panelbar" for "panel") is not a reference to the file.
+      File.write(File.join(src.root, "public/js/pkg/panel12345678-min.js"), "x")
+      File.write(File.join(src.root, "app/views/layouts/bar.html.erb"), "<script src=\"/js/pkg/panelbar<%=APP_VERSION-%>-min.js\"></script>\n")
+      a = { package: "dompurify", version: "2.0.7", ecosystem: "npm", lockfile: "public/js/pkg/panel12345678-min.js", origin: :bundled_js,
+            note: "found in public/js/pkg/panel12345678-min.js", fixed_in: [] }
+      r = ExposureAudit::Exposure.new(ExposureAudit::Source.new(src.root), []).assess(ExposureAudit::Finding.new(id: "GHSA-panel", kind: :package, severity: "HIGH", affects: [a]))
+      assert_equal "Needs review", r[:verdict]
+    end
+  end
 end
