@@ -262,7 +262,7 @@ class AdditionsTest < Minitest::Test
   # A copy only a server-side tool uses (outside the served folders) is not described as shipping to browsers.
   def test_server_only_copy_is_not_said_to_ship_to_browsers
     files = { "lib/charts/chartlib.js" => "x", "lib/charts/render.js" => "var lib = 'lib/charts/chartlib.js';\n",
-              "lib/charts/image.rb" => "system('phantomjs', 'lib/charts/render.js')\n" }
+              "lib/charts/image.rb" => "system('phantomjs', 'lib/charts/render.js')\n", "Gemfile" => "source 'https://rubygems.org'\n" }
     with_files(files) do |src|
       exp = ExposureAudit::Exposure.new(src, [])
       a = { package: "highcharts", version: "4.0.4", ecosystem: "npm", lockfile: "lib/charts/chartlib.js", origin: :vendored_js,

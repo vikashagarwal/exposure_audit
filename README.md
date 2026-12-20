@@ -59,13 +59,21 @@ Every source is found anywhere in the project, not only at the root. That includ
 | `github_actions` | `uses: owner/repo@v1.2.3` in `.github/workflows/*.yml` and `action.yml`. Moving tags (`@v4`) are listed as not pinned | OSV.dev (GitHub Actions advisories) |
 | `assets` | what a Rails asset pipeline loads without a lockfile: **import map pins** (`config/importmap.rb`, versions from the pin URL or the `# @1.2.3` comment), **CDN tags** (`<script src>`, `<link href>`, `javascript_include_tag` on jsDelivr, unpkg, cdnjs, code.jquery.com, Google Hosted Libraries, BootstrapCDN, esm.sh, jspm), and the **library inside asset gems** (`bootstrap`, `bootstrap-sass`, `jquery-rails`, `jquery-ui-rails`, `select2-rails`, `momentjs-rails`, ...) | OSV.dev, as the npm package |
 | `runtimes` | the Ruby and Node.js versions the project pins: `.ruby-version`, `.rvmrc`, `.nvmrc`, `.node-version`, `.tool-versions`, `Gemfile` `ruby`, `Gemfile.lock` `RUBY VERSION`, `package.json` `engines` and `volta`, Dockerfile `FROM ruby:`/`FROM node:`/`ARG RUBY_VERSION=`, compose images; Node.js LTS codenames (`lts/hydrogen`, `node:gallium-alpine`) and lines (`18.x`, `^16.13.0`) too | NVD (CVEs for that exact version) and endoflife.date (end of support, latest patch) |
+| `services` | the servers and base OS images the project runs in containers: `FROM` lines in Dockerfiles and `image:` lines in compose files. PostgreSQL (`postgres`, `postgis/postgis`), MySQL, MariaDB, Redis, Elasticsearch, MongoDB, Memcached, RabbitMQ and nginx, including their `bitnami/` images; Debian, Ubuntu and Alpine, also from the suffix of other images (`ruby:3.3-slim-bookworm`, `node:20-alpine3.19`). Reads `${VAR:-default}` tags; skips untagged and `latest` images | endoflife.date (end of support, latest patch). For an exact server version (`redis:7.2.4`), NVD CVEs too. OS images get end-of-life only: their CVEs are in their packages, which need an image scanner such as `trivy image` |
 | `bundler_audit` | `bundle-audit check --update` on every `Gemfile.lock` | ruby-advisory-db |
 | `npm_audit` | `npm audit --package-lock-only` on every `package-lock.json` with whichever npm is on the PATH, 6 or newer (yarn, pnpm and bun lockfiles are covered by OSV only) | npm registry advisories |
 | `brakeman` | the app's own Ruby code: every folder with a `config/application.rb`, or `config/environment.rb` for Rails 2.x (so `src/` or `apps/web` in a monorepo too) | Brakeman's checks (SQL injection, XSS, mass assignment, ...) |
+| `exploits` | the CVE ids of the findings | **CISA KEV** (the Known Exploited Vulnerabilities catalog: attackers are using it now) and **FIRST EPSS** (the chance it is exploited in the next 30 days). Known-exploited findings are marked and sorted first in each verdict group |
 | `exposure` | the app's own code, to decide whether each finding really affects it ([below](#is-the-app-really-exposed)) | — |
 
 When several scanners report the same advisory under different ids (CVE, GHSA, RubySec, npm), the findings
 are merged into one, with every id and every scanner listed.
+
+**Malicious packages.** OSV.dev also lists packages that are malware, not packages with a bug (the OpenSSF
+malicious-packages database, ids starting `MAL-`, for npm, PyPI and RubyGems). Such a finding is always
+reported as **critical** and **Really exposed**, even as a dev dependency, because installing the package
+already ran the attacker's code on every machine that installed it. Remove it, and treat those machines
+(developer laptops, CI, servers) as compromised: rotate the secrets they hold.
 
 ### Every Rails version, 2.3 to 8.1
 
@@ -219,7 +227,7 @@ exposure_audit help
 | `--ref REF` | read the files from a git ref (branch, tag, commit) instead of the working tree |
 | `--config FILE` | settings file (default `.exposure_audit.yml` in the project) |
 | `-o, --output DIR` | report folder |
-| `-f, --format html,md,json,sarif` | report formats (`sarif` for GitHub code scanning) |
+| `-f, --format html,md,json,sarif,cyclonedx,vex` | report formats (`sarif` for GitHub code scanning, `cyclonedx` for an SBOM, `vex` for a CycloneDX VEX) |
 | `--skip LIST` / `--only LIST` | turn scans off / run only these |
 | `--fail-on SEVERITY` | `none`, `low`, `moderate`, `high`, `critical` |
 | `--brakeman-json FILE` | use an existing `brakeman -f json` result |
@@ -248,7 +256,7 @@ finding gets one of four verdicts, with the reason and the lines of code behind 
 |---|---|---|
 | **Really exposed** | The app's own code uses the vulnerable package, or the part the advisory names, and it ships | a `require` of the gem, or a gem Rails loads at boot with `Bundler.require`; an `import`/`require` in the app's JavaScript; an import-map pin the app imports; a CDN tag in a view or layout; an asset gem's library pulled in by `//= require` or `@import`. When the advisory names the vulnerable function or option (`_.flatten`, `jQuery.extend`, `closeText`, `Foo::Bar`), that name is looked for in the app's code, and the matching lines are shown |
 | **Probably exposed** | It ships, but the app does not call it directly | a transitive dependency of something the app uses; a package declared but never imported; a copied library that a page loads, when the app does not use the part the advisory names |
-| **Needs review** | Cannot be told from the code | depends on configuration or how it is deployed |
+| **Needs review** | Cannot be told from the code | depends on configuration or how it is deployed; a server image in a Dockerfile or compose file (exposed only if production runs that image, not a managed service) |
 | **Installed only, safe** | It is installed, but the running app never loads it | only in the Gemfile's `development`/`test` groups or `devDependencies`; only pulled in by build, lint or test tools (webpack, eslint, babel, jest, rimraf, ...); only in a maintenance or CI script folder (`script/`, `bin/`, `.github/`, ...); a copied library that no layout, view, asset list or script refers to (the report suggests deleting it) |
 
 The verdict is a static reading of the code. It points you at what to look at first; it does not replace
@@ -264,12 +272,25 @@ Written to `exposure-audit-report/` (configurable):
 | `report.md` | the same, as Markdown (for a PR comment, a wiki or a ticket) |
 | `report.json` | everything, for scripts and dashboards |
 | `report.sarif` | with `--format sarif`: SARIF 2.1.0, one result per finding and file, for GitHub code scanning (`github/codeql-action/upload-sarif`); ignored findings are marked suppressed |
+| `sbom.cdx.json` | with `--format cyclonedx`: a CycloneDX 1.5 SBOM of every package, runtime, server and base OS image found, with package URLs (purl), dev/runtime scope and the file each came from |
+| `vex.cdx.json` | with `--format vex`: a CycloneDX 1.5 VEX with each finding's verdict as its analysis state (below), so tools that read VEX (Dependency-Track, Trivy, Grype) stop re-flagging what is installed but not exposed. Its `affects` refs point into the SBOM written in the same run. Brakeman findings are about the app's own code, not a package, so they are left out |
 | `packages.csv` | every package checked: name, version, ecosystem, source, direct/transitive, runtime/dev, vulnerable or not |
 | `history.json` | what was open at each run, so the next run can say what is new and what was fixed |
+
+| Verdict | VEX analysis state |
+|---|---|
+| Really exposed | `exploitable` |
+| Probably exposed, Needs review | `in_triage` |
+| Installed only, safe | `not_affected`, justification `code_not_reachable` |
+
+An ignored finding keeps its state, with response `will_not_fix` and the reason from the config; one with a
+fixed version gets response `update`.
 
 For each finding the report shows:
 
 - **Every id** (CVE, GHSA, RubySec, ...), severity, and CVSS score.
+- **KNOWN EXPLOITED** when the CVE is on CISA's KEV list (with the date it was added, and whether it is used
+  in ransomware), and its **EPSS** score. **MALICIOUS** for a malware package.
 - **Every place the vulnerable version sits:** package, version and lockfile or file.
 - **The fixed versions.**
 - **The verdict**, with its reason and evidence lines.
@@ -302,8 +323,13 @@ scans:
                         # CDN <script>/<link> tags, and JS/CSS inside asset gems (jquery-rails, bootstrap, ...)
   github_actions: true  # `uses: owner/repo@v1.2.3` in .github/workflows against OSV.dev's GitHub Actions advisories
   runtimes: true        # pinned Ruby and Node.js versions against NVD, plus end-of-life dates
+  services: true        # database, cache, search and web server images (postgres, mysql, redis, nginx, ...)
+                        # and base OS images (debian, ubuntu, alpine) in Dockerfiles and compose files:
+                        # end-of-life dates, and NVD CVEs when the exact version is pinned
   bundler_audit: true   # `bundle-audit check --update` on every Gemfile.lock (bundled with this gem)
   npm_audit: true       # `npm audit --package-lock-only` on every package-lock.json (needs npm on PATH)
+  exploits: true        # marks CVEs attackers are using (CISA KEV catalog) and the chance of
+                        # exploitation in the next 30 days (FIRST EPSS); sends only CVE ids
   exposure: true        # works out whether the app really uses each vulnerable package
   brakeman: true        # Brakeman static analysis of the app's own code (bundled with this gem)
 
@@ -339,7 +365,8 @@ ignore: []
 #    until: 2027-03-31   # optional; after this date it counts again
 
 report:
-  formats: [html, md, json]       # also: sarif (for GitHub code scanning)
+  formats: [html, md, json]       # also: sarif (for GitHub code scanning), cyclonedx (SBOM, sbom.cdx.json),
+                                  # vex (CycloneDX VEX with each finding's exposure, vex.cdx.json)
   output: exposure-audit-report   # directory, relative to the project root
   full_package_list: true         # list every package checked, not only the vulnerable ones
   recent_days: 30                 # "newly published": advisories published in the last N days
@@ -451,13 +478,16 @@ requests go out:
 | To | What is sent |
 |---|---|
 | `api.osv.dev` | package names, versions and ecosystems (GitHub Actions too: `owner/repo` and version); advisory ids |
-| `services.nvd.nist.gov` | the product and version (`ruby 3.2.3`, `node.js 20.20.2`) |
-| `endoflife.date` | nothing but the product name (`ruby`, `nodejs`) |
+| `services.nvd.nist.gov` | the product and version (`ruby 3.2.3`, `node.js 20.20.2`, `redis 7.2.4`) |
+| `endoflife.date` | nothing but the product name (`ruby`, `nodejs`, `postgresql`, `debian`, ...) |
+| `www.cisa.gov` | nothing: the whole KEV catalog is downloaded (about 2 MB) |
+| `api.first.org` (EPSS) | the CVE ids of the findings, 100 per request |
 | npm registry (`npm audit`) | the lockfile's package names and versions, as `npm audit` always does |
 | GitHub (`bundle-audit update`) | a `git pull` of ruby-advisory-db |
 | PyPI (`pip install --dry-run`) | the requirement names, to resolve unpinned Python requirements (turn off with `python.resolve: false`) |
 
-Answers are cached in `~/.cache/exposure_audit` (OSV details for a day, end-of-life data for a day). Set
+Answers are cached in `~/.cache/exposure_audit` (OSV details, end-of-life data, the KEV catalog and EPSS
+scores for a day). Set
 `NVD_API_KEY` to raise NVD's rate limit; it is sent only to NVD.
 
 ## Limits
@@ -474,6 +504,13 @@ Answers are cached in `~/.cache/exposure_audit` (OSV details for a day, end-of-l
   differ from what an existing server has installed. A gemspec dependency with a range is listed under
   "Not pinned" and not checked.
 - **Runtime CVEs depend on NVD.** A runtime CVE only appears once NVD has analysed it (applicability data).
+- **Server images are read from the project's files.** A compose file may describe only local development
+  while production runs a managed database or cache, so service findings are "Needs review". Images from a
+  private registry (`registry.example.com/postgres:16`) are not recognised as the server they hold. A tag that
+  names only a line (`postgres:16`) gets an end-of-life check; set `runtimes.postgresql: "16.4"` (and so on)
+  for CVEs.
+- **Base OS images get end-of-life only.** Their CVEs are in the OS packages inside the image; use an image
+  scanner such as `trivy image` for those.
 
 ## Development
 

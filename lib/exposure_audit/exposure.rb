@@ -16,6 +16,8 @@ module ExposureAudit
     # Words too common to prove the app calls the vulnerable part.
     GENERIC_SYMBOLS = %w[Object.prototype Array.prototype Function.prototype __proto__ prototype constructor innerHTML
                          document.write eval JSON.parse toString valueOf undefined function hasOwnProperty].freeze
+    # A line that is only a comment (Ruby, JavaScript, CSS, HTML, ERB): it can name code without calling it.
+    COMMENT_LINE = %r{\A\s*(#|//|/?\*|<!--|<%#)}.freeze
     # Files that are themselves a library copy or a built bundle, not code the app's developers wrote.
     LIBRARY_FILE = %r{(\A|/)(vendor|node_modules|dist|build|public/packs|public/assets|archive|plugins|libs?/js|libs|third[-_]?party|spec|test|__tests__)/|[.-]min\.js\z|\.bundle\.|\.chunk\.|\.map\z}.freeze
     # The same folders and files as git pathspec globs, so the search for advisory-named code never reads
@@ -48,11 +50,15 @@ module ExposureAudit
       pkgs = finding.affects.map { |a| a[:package].to_s.downcase }
       ticked = text.scan(/`([^`\n]{3,80})`/).flatten
       consts = text.scan(/\b([A-Z][a-zA-Z0-9]+(?:::[A-Z][a-zA-Z0-9]+)+)\b/).flatten
-      (ticked + consts).map { |t| t.strip.sub(/\(.*\)\z/, "") }.select do |t|
+      found = (ticked + consts).map { |t| t.strip.sub(/\(.*\)\z/, "") }.select do |t|
         t =~ /\A[A-Za-z_$][\w$]*(?:(?:::|\.|#)[A-Za-z_$][\w$]*)*\z/ && !pkgs.include?(t.downcase) &&
           (t.include?("::") || t.include?(".") || t.include?("#") || t.length >= 8) &&
           !GENERIC_SYMBOLS.include?(t) && !GENERIC_SYMBOLS.include?(t.split(/\.|#/).last)
-      end.uniq.first(6)
+      end.uniq
+      # `public_send` or `Authorization` alone matches ordinary app code. When the advisory also names the
+      # library's own code (`ImageProcessing::Vips`, `_.template`), only those names decide.
+      qualified = found.select { |t| t =~ /::|\.|#/ }
+      (qualified.empty? ? found : qualified).first(6)
     end
 
     private
@@ -71,7 +77,8 @@ module ExposureAudit
           # distinctive (`drilldown.breadcrumbs` set as an option is written `breadcrumbs:`).
           last = sym.split(/\.|#|::/).last.to_s
           if sym.include?("::") || ruby
-            [sym, "(^|[^A-Za-z0-9_$])#{Regexp.escape(sym.sub('#', '.'))}([^A-Za-z0-9_$]|$)", sym.sub("#", ".")]
+            # Not the tail of a longer namespace (Signet::OAuth2::Client is not OAuth2::Client); a leading :: is fine.
+            [sym, "(^|[^A-Za-z0-9_$:]|(?<![A-Za-z0-9_$])::)#{Regexp.escape(sym.sub('#', '.'))}([^A-Za-z0-9_$]|$)", sym.sub("#", ".")]
           elsif sym =~ /\A[A-Z_$]/ && sym.include?(".")
             # a call: jQuery.extend(...), _.flatten(...)
             [sym, "(^|[^A-Za-z0-9_$.])#{Regexp.escape(sym)}[[:space:]]*\\(", sym]
@@ -81,7 +88,7 @@ module ExposureAudit
           end
         end.compact
         vendored = finding.affects.any? { |a| %i[vendored_js bundled_js].include?(a[:origin]) }
-        dirs = if ruby then %w[app lib config]
+        dirs = if ruby then finding.affects.map { |a| File.dirname(a[:lockfile].to_s) }.uniq.flat_map { |d| %w[app lib config].map { |x| d == "." ? x : File.join(d, x) } }
         elsif vendored then ["."]
         else finding.affects.map { |a| File.dirname(a[:lockfile].to_s) }.uniq
         end
@@ -90,14 +97,14 @@ module ExposureAudit
         needles = wanted.map(&:last).uniq.sort
         hits = wanted.flat_map do |sym, pattern, needle|
           @source.grep_within(needles, pattern, dirs: dirs, globs: globs, limit: 80, exclude: SKIP_FOR_NAMED, needle: needle)
-                 .reject { |path, _, _| path =~ LIBRARY_FILE || path =~ TOOLING_DIR || library_copy?(path) }
+                 .reject { |path, _, text| path =~ LIBRARY_FILE || path =~ TOOLING_DIR || library_copy?(path) || text =~ COMMENT_LINE }
                  .first(3)
                  .map { |h| h + [sym] }
         end
         names = symbols.map { |x| "`#{x}`" }.join(", ")
         # A copied library: only a copy that pages load (a view, layout or asset list refers to it) counts.
         if hits.any? && finding.affects.all? { |a| a[:origin] == :vendored_js } &&
-           Array(base[:evidence]).none? { |p, _, _| p =~ %r{\A(app/views|app/helpers|config/)|\.html?\z} }
+           Array(base[:evidence]).none? { |p, _, _| p =~ %r{(\A|/)(app/views|app/helpers|config)/|\.html?\z} }
           hits = []
         end
         if hits.any?
@@ -277,12 +284,19 @@ module ExposureAudit
       end
 
       # Folders a web app serves to browsers or renders pages from, and files that list or load browser assets.
-      SERVED = %r{(\A|/)(public|app/(assets|javascript|frontend|views|helpers|components)|vendor/assets|lib/assets)/|\A(config|src|client|frontend|static|assets|web)/|\.(erb|haml|slim|html?)\z}.freeze
+      SERVED = %r{(\A|/)(public|app/(assets|javascript|frontend|views|helpers|components)|vendor/assets|lib/assets|client|frontend|static|web)/|(\A|/)config/[^/]+\.(ya?ml|json)\z|\.(erb|haml|slim|html?)\z}.freeze
+      # Folders a Ruby app keeps server-side code in (not lib/assets, which the asset pipeline serves).
+      SERVER_DIR = %r{\A(?:(.*?)/)?(lib|script|scripts|bin)/(?!assets/)}.freeze
 
       # True when the copies and everything that uses them sit outside what the web app serves
       # (for example a server-side PDF or chart renderer under lib/), so the code does not reach browsers.
       def server_side?(loaded, refs)
-        !loaded.empty? && loaded.none? { |f| f =~ SERVED } && refs.none? { |p, _, _| p =~ SERVED }
+        return false if loaded.empty? || loaded.any? { |f| f =~ SERVED } || refs.any? { |p, _, _| p =~ SERVED }
+
+        loaded.all? do |f|
+          m = SERVER_DIR.match(f)
+          m && (@source.files.include?(m[1] ? "#{m[1]}/Gemfile" : "Gemfile") || @source.files.include?(m[1] ? "#{m[1]}/config/application.rb" : "config/application.rb"))
+        end
       end
 
       # Rails 2.x without Bundler: RAILS_GEM_VERSION and config.gem in config/environment.rb load at boot.
@@ -372,7 +386,13 @@ module ExposureAudit
         end
       end
 
-      def runtime(_f)
+      def runtime(f)
+        if f.affects.any? { |a| a[:origin] == :service }
+          return { verdict: "Needs review", reason: "A Dockerfile or compose file in the project runs this version. Exposed if production runs " \
+                   "these images; not if they only describe local development and production uses another version or a managed service.",
+                   evidence: [] }
+        end
+
         { verdict: "Likely", reason: "The app runs on this version. Whether it is really exposed depends on whether it uses the affected feature: read the advisory.", evidence: [] }
       end
 

@@ -24,7 +24,7 @@ module ExposureAudit
   #   exposure    { verdict:, reason:, evidence: [[path, line, text]] }
   class Finding
     ATTRS = %i[id aliases kind title summary details severity score vector published modified references
-               affects found_by exposure ignored eol location confidence first_seen is_new recent].freeze
+               affects found_by exposure ignored eol location confidence first_seen is_new recent kev epss].freeze
     attr_accessor(*ATTRS)
 
     def initialize(**kw)
@@ -52,6 +52,12 @@ module ExposureAudit
       EXPOSURE_ORDER.fetch(exposure && exposure[:verdict], 2)
     end
 
+    # A malicious-package report (OSV "MAL-" ids, from the OpenSSF malicious-packages database): the package
+    # itself is malware, not a package with a bug.
+    def malicious?
+      all_ids.any? { |i| i.to_s.start_with?("MAL-") }
+    end
+
     def merge!(other)
       self.aliases = (all_ids + other.all_ids - [id]).uniq
       other.affects.each { |a| affects << a unless affects.any? { |b| b.values_at(:package, :version, :lockfile) == a.values_at(:package, :version, :lockfile) } }
@@ -64,11 +70,13 @@ module ExposureAudit
       self.summary = other.summary if summary.to_s.empty?
       self.details = other.details if details.to_s.empty?
       self.published ||= other.published
+      self.kev ||= other.kev
+      self.epss ||= other.epss
       self
     end
 
     def to_h
-      ATTRS.each_with_object({ primary_id: primary_id }) { |a, h| h[a] = public_send(a) }
+      ATTRS.each_with_object({ primary_id: primary_id, malicious: malicious? }) { |a, h| h[a] = public_send(a) }
     end
   end
 end

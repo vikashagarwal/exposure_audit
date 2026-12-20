@@ -78,7 +78,7 @@ module ExposureAudit
           p.on("--ref REF", "Scan a git ref (e.g. origin/main) without checking it out") { |v| o[:ref] = v }
           p.on("--config FILE", "Settings file (default: PATH/#{Config::FILE_NAME})") { |v| o[:config] = v }
           p.on("-o", "--output DIR", "Report folder (default: report.output from the config)") { |v| o[:output] = v }
-          p.on("-f", "--format LIST", Array, "Report formats: html,md,json,sarif") { |v| o[:formats] = v }
+          p.on("-f", "--format LIST", Array, "Report formats: html,md,json,sarif,cyclonedx,vex") { |v| o[:formats] = v }
           p.on("--skip LIST", Array, "Turn scans off: #{Config::SCANS.join(',')}") { |v| o[:skip] = v }
           p.on("--only LIST", Array, "Run only these scans") { |v| o[:only] = v }
           p.on("--fail-on SEVERITY", Config::SEVERITIES, "Exit 1 at or above: #{Config::SEVERITIES.join('|')}") { |v| o[:fail_on] = v }
@@ -151,12 +151,15 @@ module ExposureAudit
                   "#{c[:ignored].positive? ? ", #{c[:ignored]} ignored" : ''}"
         @out.puts "  #{EXPOSURE_LABEL['Yes']}: #{e['Yes']} · #{EXPOSURE_LABEL['Likely']}: #{e['Likely']} · " \
                   "#{EXPOSURE_LABEL['Needs review']}: #{e['Needs review']} · #{EXPOSURE_LABEL['Unlikely']}: #{e['Unlikely']}"
+        if c[:malicious].positive? || c[:known_exploited].positive?
+          @out.puts "  Malicious packages: #{c[:malicious]} · Known exploited (CISA KEV): #{c[:known_exploited]}"
+        end
         if result.history && !result.history.first_run?
           @out.puts "  Since the last run: #{result.findings.count(&:is_new)} new, #{result.history.fixed.size} fixed"
         end
-        result.findings.reject(&:ignored).select { |f| f.exposure && f.exposure[:verdict] == "Yes" }.first(10).each do |f|
+        result.findings.reject(&:ignored).select { |f| f.malicious? || f.kev || (f.exposure && f.exposure[:verdict] == "Yes") }.first(10).each do |f|
           aff = f.affects.map { |a| "#{a[:package]} #{a[:version]}" }.uniq.first(2).join(", ")
-          @out.puts "    #{f.primary_id.ljust(20)} #{f.severity.ljust(9)} #{aff}#{f.is_new ? '  NEW' : ''}"
+          @out.puts "    #{f.primary_id.ljust(20)} #{f.severity.ljust(9)} #{aff}#{f.malicious? ? '  MALICIOUS' : ''}#{f.kev ? '  KNOWN EXPLOITED' : ''}#{f.is_new ? '  NEW' : ''}"
         end
         result.notes.first(5).each { |n| @out.puts "  note: #{n[0, 200]}" }
         @out.puts "  Report: #{files.first}" unless files.empty?

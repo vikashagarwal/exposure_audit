@@ -19,6 +19,8 @@ module ExposureAudit
           by_exposure: EXPOSURE_ORDER.keys.map { |e| [e, f.count { |x| x.exposure && x.exposure[:verdict] == e }] }.to_h,
           by_kind: %i[package runtime code].map { |k| [k, f.count { |x| x.kind == k }] }.to_h,
           ignored: findings.count(&:ignored),
+          known_exploited: f.count(&:kev),
+          malicious: f.count(&:malicious?),
           packages: packages.size
         }
       end
@@ -109,11 +111,18 @@ module ExposureAudit
       tool(:npm_audit, scans, notes, findings) { Tools.npm_audit(@source, manifests, @config, log: @log) } if @config.scan?(:npm_audit) && @config.scan?(:npm)
 
       runtimes = []
-      if @config.scan?(:runtimes)
-        pins = Runtimes.apply_overrides(Runtimes.detect(@source, manifests), @config)
+      if @config.scan?(:runtimes) || @config.scan?(:services)
+        pins = @config.scan?(:runtimes) ? Runtimes.detect(@source, manifests) : []
+        services = @config.scan?(:services) ? Runtimes.detect_services(@source) : []
+        pins = Runtimes.apply_overrides(pins + services, @config)
         pins.each do |pin|
-          info = { runtime: pin.runtime, version: pin.version, where: pin.where, exact: pin.exact?, eol: Runtimes.eol_info(pin), cves: 0 }
-          if pin.exact?
+          prod = Runtimes.product(pin.runtime)
+          info = { runtime: pin.runtime, label: prod[:label], kind: Runtimes::SERVICES[pin.runtime] ? (prod[:os] ? "base OS image" : "service") : "runtime",
+                   version: pin.version, where: pin.where, exact: pin.exact?, eol: Runtimes.eol_info(pin), cves: 0 }
+          if prod[:os]
+            info[:exact] = false
+            info[:note] = "End of life checked only: an OS image's CVEs are in its packages, which need an image scanner (trivy image)."
+          elsif Runtimes.cve_checkable?(pin)
             begin
               found = Runtimes.nvd_findings(pin, log: @log)
               found.each { |f| f.eol = info[:eol] }
@@ -128,13 +137,19 @@ module ExposureAudit
           end
           runtimes << info
         end
-        scans["runtimes"] = "#{pins.size} pinned versions"
+        scans["runtimes"] = "#{pins.size - services.size} pinned versions" if @config.scan?(:runtimes)
+        scans["services"] = "#{services.size} image versions" if @config.scan?(:services)
       end
 
       tool(:brakeman, scans, notes, findings) { Tools.brakeman(@source, @config, log: @log) } if @config.scan?(:brakeman)
 
       findings = merge(findings)
       enrich(findings, packages)
+      mark_malicious(findings)
+      if @config.scan?(:exploits)
+        notes.concat(Exploits.annotate(findings, log: @log))
+        scans["exploits"] = "#{findings.count(&:kev)} known exploited, #{findings.count(&:epss)} EPSS scores"
+      end
       if @config.scan?(:exposure)
         exposure = Exposure.new(@source, manifests)
         findings.each { |f| f.exposure ||= exposure.assess(f) }
@@ -155,7 +170,7 @@ module ExposureAudit
       end
       ignores = @config.ignores
       findings.each { |f| f.ignored = f.all_ids.map { |i| ignores[i] }.compact.first }
-      findings.sort_by! { |f| [f.ignored ? 1 : 0, f.exposure_rank, f.is_new ? 0 : 1, f.severity_rank, f.kind == :code ? 1 : 0, f.primary_id] }
+      findings.sort_by! { |f| [f.ignored ? 1 : 0, f.malicious? ? 0 : 1, f.exposure_rank, f.kev ? 0 : 1, f.is_new ? 0 : 1, f.severity_rank, f.kind == :code ? 1 : 0, f.primary_id] }
 
       Result.new(project: @source.root, source_label: @source.label, started_at: started, finished_at: Time.now,
                  config_path: @config.path, scans: scans, manifests: manifests, packages: packages, findings: findings,
@@ -182,6 +197,17 @@ module ExposureAudit
       rescue StandardError => e
         notes << "#{name} failed: #{e.class}: #{e.message[0, 200]}"
         scans[name.to_s] = "failed"
+      end
+
+      # A malicious package (OSV "MAL-" ids) is malware, not a bug: installing it already ran the attacker's code, on
+      # developer machines and CI too, so it is critical and really exposed whatever groups it is in.
+      def mark_malicious(findings)
+        findings.select(&:malicious?).each do |f|
+          f.severity = "CRITICAL"
+          f.exposure = { verdict: "Yes", evidence: [],
+                         reason: "Malicious package: installing it runs the attacker's code. Remove it, then treat every machine " \
+                                 "that installed it (developer laptops, CI, servers) as compromised and rotate the secrets they hold." }
+        end
       end
 
       # bundler-audit and npm audit only name the package: copy direct/dev/parents from the lockfile reading.

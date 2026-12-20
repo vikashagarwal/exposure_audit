@@ -1,8 +1,25 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2026-12-20)
 
-Clearer exposure reasons (verdicts unchanged):
+Why 0.3.0: this release adds scans (`exploits`, `services`) and report formats (`cyclonedx`, `vex`) that are on by default or new, and changes some verdicts (below), so the same project can show different results than on 0.2.0. Nothing is removed; 0.2.x configs, options and reports still work. To keep 0.2.0's results, pin `exposure_audit "~> 0.2.0"`, or turn the new scans off with `--skip exploits,services`. No slower: on a large Rails app (52,000 files) a scan took 41 s, against 55 s on 0.2.0, because fewer of the searches for an advisory's code are needed.
+
+Added:
+
+- `exploits` scan: findings whose CVE is on CISA's Known Exploited Vulnerabilities (KEV) list are marked KNOWN EXPLOITED and sorted first within their verdict, and every CVE gets its FIRST EPSS score (chance of exploitation in the next 30 days). Shown in the summary, every report and SARIF tags. Only CVE ids are sent (to api.first.org); the KEV catalog is downloaded whole. Both are cached for a day.
+- Malicious packages: OSV.dev `MAL-` advisories (the OpenSSF malicious-packages database) are reported as critical and Really exposed, dev dependencies included, with what to do (remove it, rotate the secrets of every machine that installed it).
+- `services` scan: database, cache, search and web server images (PostgreSQL, MySQL, MariaDB, Redis, Elasticsearch, MongoDB, Memcached, RabbitMQ, nginx) and base OS images (Debian, Ubuntu, Alpine, also from tags like `ruby:3.3-slim-bookworm`) in Dockerfiles and compose files, checked against endoflife.date, and against NVD when the exact version is pinned. Verdict: Needs review (production may run a managed service instead).
+- `--format cyclonedx` writes a CycloneDX 1.5 SBOM (`sbom.cdx.json`) of every package, runtime, service and base image, with package URLs.
+- HTML report: a status banner that says what to fix first (malicious, known exploited, really exposed), a sticky section menu, a severity bar, one-click filters and search over the findings, a severity stripe on each finding, a Light / Dark theme switch (light by default; the choice is remembered in the browser), and a print layout. The same data as before.
+- `--format vex` writes a CycloneDX 1.5 VEX (`vex.cdx.json`) with each finding's verdict as its analysis state (`exploitable`, `in_triage`, `not_affected`), linked to the SBOM of the same run.
+
+More accurate verdicts:
+
+- An app in a subfolder of the repository (`src/`, `web/`, `backend/`) gets the same verdicts as one at the root: its own code is searched next to its `Gemfile.lock`, and its `lib/`, `script/` and `bin/` count as server-side code.
+- A line that is only a comment no longer counts as calling the code an advisory names, and neither do common words (`public_send`, `Authorization`) when the advisory also names the library's own code.
+- A longer namespace no longer counts as the one an advisory names (`Signet::OAuth2::Client` is not `OAuth2::Client`).
+
+Clearer exposure reasons:
 
 - When a library is in several copied files or bundles, the reason names the copy a page loads first and lists the unused copies after it, instead of naming whichever file came first.
 - A copy that only server-side code uses, outside the folders a web app serves (for example a chart or PDF renderer under `lib/`), is described as running on the server, not as shipping to browsers.

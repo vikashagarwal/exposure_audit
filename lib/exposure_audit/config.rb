@@ -9,9 +9,9 @@ module ExposureAudit
   class Config
     FILE_NAME = ".exposure_audit.yml"
 
-    SCANS = %w[gems npm python vendored_gems vendored_js bundled_js assets github_actions runtimes bundler_audit npm_audit
-               exposure brakeman].freeze
-    FORMATS = %w[html md json sarif].freeze
+    SCANS = %w[gems npm python vendored_gems vendored_js bundled_js assets github_actions runtimes services bundler_audit
+               npm_audit exploits exposure brakeman].freeze
+    FORMATS = %w[html md json sarif cyclonedx vex].freeze
     SEVERITIES = %w[none low moderate high critical].freeze
 
     TEMPLATE = <<~YAML
@@ -30,8 +30,13 @@ module ExposureAudit
                               # CDN <script>/<link> tags, and JS/CSS inside asset gems (jquery-rails, bootstrap, ...)
         github_actions: true  # `uses: owner/repo@v1.2.3` in .github/workflows against OSV.dev's GitHub Actions advisories
         runtimes: true        # pinned Ruby and Node.js versions against NVD, plus end-of-life dates
+        services: true        # database, cache, search and web server images (postgres, mysql, redis, nginx, ...)
+                              # and base OS images (debian, ubuntu, alpine) in Dockerfiles and compose files:
+                              # end-of-life dates, and NVD CVEs when the exact version is pinned
         bundler_audit: true   # `bundle-audit check --update` on every Gemfile.lock (bundled with this gem)
         npm_audit: true       # `npm audit --package-lock-only` on every package-lock.json (needs npm on PATH)
+        exploits: true        # marks CVEs attackers are using (CISA KEV catalog) and the chance of
+                              # exploitation in the next 30 days (FIRST EPSS); sends only CVE ids
         exposure: true        # works out whether the app really uses each vulnerable package
         brakeman: true        # Brakeman static analysis of the app's own code (bundled with this gem)
 
@@ -56,6 +61,7 @@ module ExposureAudit
       runtimes:
         ruby:                 # exact versions when the project only pins a line, e.g. "3.2.3"
         node:                 # e.g. "20.20.2"
+                              # also for services pinned to a line only, e.g. postgresql: "16.4", redis: "7.2.5"
 
       paths:
         exclude: []           # glob patterns to leave out, e.g. ["spec/fixtures/**", "test/**"]
@@ -67,7 +73,8 @@ module ExposureAudit
       #    until: 2027-03-31   # optional; after this date it counts again
 
       report:
-        formats: [html, md, json]       # also: sarif (for GitHub code scanning)
+        formats: [html, md, json]       # also: sarif (for GitHub code scanning), cyclonedx (SBOM, sbom.cdx.json),
+                                        # vex (CycloneDX VEX with each finding's exposure, vex.cdx.json)
         output: exposure-audit-report   # directory, relative to the project root
         full_package_list: true         # list every package checked, not only the vulnerable ones
         recent_days: 30                 # "newly published": advisories published in the last N days

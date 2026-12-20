@@ -13,6 +13,38 @@ module ExposureAudit
       "node" => { label: "Node.js", cpe: "cpe:2.3:a:nodejs:node.js", eol: "nodejs", line: ->(v) { Runtimes.node_line(v) } }
     }.freeze
 
+    # Servers and base OS images the project runs in containers, as its Dockerfiles and compose files name them.
+    #   images  image names that ship it (after docker.io/ and library/ are dropped)
+    #   eol     endoflife.date product
+    #   cpe     NVD product(s) for CVEs of an exact version; nil = end of life only (an OS image's CVEs are in its
+    #           packages, which need an image scanner such as `trivy image`)
+    SERVICES = {
+      "postgresql" => { label: "PostgreSQL", images: %w[postgres postgis/postgis bitnami/postgresql timescale/timescaledb],
+                        eol: "postgresql", cpe: ["cpe:2.3:a:postgresql:postgresql"] },
+      "mysql" => { label: "MySQL", images: %w[mysql mysql/mysql-server bitnami/mysql], eol: "mysql",
+                   cpe: ["cpe:2.3:a:oracle:mysql", "cpe:2.3:a:oracle:mysql_server"] },
+      "mariadb" => { label: "MariaDB", images: %w[mariadb bitnami/mariadb], eol: "mariadb", cpe: ["cpe:2.3:a:mariadb:mariadb"] },
+      "redis" => { label: "Redis", images: %w[redis bitnami/redis], eol: "redis", cpe: ["cpe:2.3:a:redis:redis"] },
+      "elasticsearch" => { label: "Elasticsearch", images: %w[elasticsearch docker.elastic.co/elasticsearch/elasticsearch bitnami/elasticsearch],
+                           eol: "elasticsearch", cpe: ["cpe:2.3:a:elastic:elasticsearch"] },
+      "mongodb" => { label: "MongoDB", images: %w[mongo bitnami/mongodb], eol: "mongodb", cpe: ["cpe:2.3:a:mongodb:mongodb"] },
+      "memcached" => { label: "Memcached", images: %w[memcached bitnami/memcached], eol: "memcached", cpe: ["cpe:2.3:a:memcached:memcached"] },
+      "rabbitmq" => { label: "RabbitMQ", images: %w[rabbitmq bitnami/rabbitmq], eol: "rabbitmq",
+                      cpe: ["cpe:2.3:a:broadcom:rabbitmq_server"] },
+      "nginx" => { label: "nginx", images: %w[nginx nginxinc/nginx-unprivileged bitnami/nginx], eol: "nginx",
+                   cpe: ["cpe:2.3:a:f5:nginx", "cpe:2.3:a:nginx:nginx"] },
+      "debian" => { label: "Debian", images: %w[debian], eol: "debian", cpe: nil, os: true },
+      "ubuntu" => { label: "Ubuntu", images: %w[ubuntu], eol: "ubuntu", cpe: nil, os: true },
+      "alpine" => { label: "Alpine Linux", images: %w[alpine], eol: "alpine-linux", cpe: nil, os: true }
+    }.freeze
+    SERVICE_IMAGES = SERVICES.flat_map { |key, s| s[:images].map { |i| [i, key] } }.to_h.freeze
+    # Codenames in image tags: "debian:bookworm-slim", "ruby:3.3-slim-bullseye", "ubuntu:jammy".
+    DEBIAN_CODENAMES = { "jessie" => "8", "stretch" => "9", "buster" => "10", "bullseye" => "11", "bookworm" => "12",
+                         "trixie" => "13", "forky" => "14" }.freeze
+    UBUNTU_CODENAMES = { "trusty" => "14.04", "xenial" => "16.04", "bionic" => "18.04", "focal" => "20.04", "jammy" => "22.04",
+                         "noble" => "24.04", "oracular" => "24.10", "plucky" => "25.04", "questing" => "25.10",
+                         "resolute" => "26.04" }.freeze
+
     # LTS codenames, as .nvmrc ("lts/hydrogen") and Docker tags ("node:gallium-alpine") name them.
     NODE_CODENAMES = { "argon" => "4", "boron" => "6", "carbon" => "8", "dubnium" => "10", "erbium" => "12", "fermium" => "14",
                        "gallium" => "16", "hydrogen" => "18", "iron" => "20", "jod" => "22", "krypton" => "24" }.freeze
@@ -26,6 +58,11 @@ module ExposureAudit
     end
 
     module_function
+
+    # A runtime's or service's PRODUCTS / SERVICES entry.
+    def product(key)
+      PRODUCTS[key] || SERVICES[key]
+    end
 
     # "0.12.18" -> "0.12", "18.19.0" -> "18".
     def node_line(version)
@@ -103,6 +140,75 @@ module ExposureAudit
       end
     end
 
+    # Every server and base OS image pinned in Dockerfiles and compose files, e.g.
+    # [Pin(runtime: "postgresql", version: "16", where: ["docker-compose.yml"])]. "latest" and untagged images are skipped.
+    def detect_services(source)
+      pins = []
+      source.files.each do |f|
+        base = File.basename(f)
+        refs =
+          if base =~ /\ADockerfile/ || base =~ /\.dockerfile\z/i
+            source.read(f).to_s.scan(/^\s*FROM\s+(?:--\S+\s+)*(\S+)/i).flatten
+          elsif base =~ /\A(docker-)?compose.*\.ya?ml\z/
+            source.read(f).to_s.scan(/^\s*image:\s*["']?([^\s"'#]+)/).flatten
+          else
+            []
+          end
+        refs.each { |ref| image_pins(ref).each { |key, v| pins << Pin.new(runtime: key, version: v, where: f) } }
+      end
+      pins.group_by { |p| [p.runtime, p.version] }.map do |(rt, v), list|
+        Pin.new(runtime: rt, version: v, where: list.map(&:where).uniq)
+      end
+    end
+
+    # "postgres:16.4-alpine3.20" -> [["postgresql", "16.4"], ["alpine", "3.20"]]; "ruby:3.3-slim-bookworm" -> [["debian", "12"]].
+    def image_pins(ref)
+      name, tag = image_parts(ref)
+      return [] unless name && tag && tag != "latest"
+
+      out = []
+      key = SERVICE_IMAGES[name]
+      if key
+        v = service_version(key, tag)
+        out << [key, v] if v
+      end
+      words = tag.downcase.split(/[-_]/)
+      unless key == "debian" || (code = words.find { |w| DEBIAN_CODENAMES[w] }).nil?
+        out << ["debian", DEBIAN_CODENAMES[code]]
+      end
+      unless key == "ubuntu" || (code = words.find { |w| UBUNTU_CODENAMES[w] }).nil?
+        out << ["ubuntu", UBUNTU_CODENAMES[code]]
+      end
+      out << ["alpine", Regexp.last_match(1)] if key != "alpine" && tag =~ /alpine(\d+\.\d+(?:\.\d+)?)/
+      out
+    end
+
+    # An image reference -> [name, tag]: drops the digest, Docker Hub's host and library/, and fills
+    # compose's ${VAR:-default}. nil when the tag still holds a variable.
+    def image_parts(ref)
+      r = ref.to_s.strip.sub(/@sha256:\h+\z/, "").gsub(/\$\{\w+:?-([^}]*)\}/, '\1')
+      return nil if r.empty? || r.include?("$")
+
+      tag = r[%r{:([^/:]+)\z}, 1]
+      name = tag ? r[0...-(tag.size + 1)] : r
+      name = name.downcase.sub(%r{\A(?:docker\.io|index\.docker\.io|registry-1\.docker\.io)/}, "").sub(%r{\Alibrary/}, "")
+      [name, tag]
+    end
+
+    def service_version(key, tag)
+      t = tag.downcase
+      case key
+      when "debian"
+        DEBIAN_CODENAMES[t.split("-").first] || t[/\A(\d+(?:\.\d+)?)/, 1]
+      when "ubuntu"
+        UBUNTU_CODENAMES[t.split("-").first] || t[/\A(\d+\.\d+(?:\.\d+)?)/, 1]
+      when "alpine"
+        t[/\A(\d+\.\d+(?:\.\d+)?)/, 1]
+      else
+        t[/\A(\d+(?:\.\d+){0,2})/, 1]
+      end
+    end
+
     # A node image tag -> version: "18.19.0-bookworm-slim" -> "18.19.0", "hydrogen-alpine" -> "18", "lts" -> nil.
     def node_tag(tag)
       tag.to_s =~ /\A(\d+(?:\.\d+){0,2})/ ? Regexp.last_match(1) : node_version(tag)
@@ -121,6 +227,8 @@ module ExposureAudit
     end
 
     def eol_info(pin)
+      return service_eol(pin) if SERVICES[pin.runtime]
+
       prod = PRODUCTS[pin.runtime]
       line = pin.runtime == "ruby" ? pin.version.split(".")[0, 2].join(".") : prod[:line].call(pin.version)
       old = OLD_LINES.fetch(pin.runtime, {})
@@ -142,10 +250,54 @@ module ExposureAudit
       { line: line, known: false }
     end
 
+    # A service's support line: the longest endoflife.date cycle the version starts with ("8.0.36" -> "8.0"), or for
+    # a pin that names only a major version ("8"), the newest cycle in it, which is what that image tag pulls today.
+    def service_eol(pin)
+      prod = SERVICES[pin.runtime]
+      v = pin.version
+      cycles = Http.get_json(format(EOL_URL, prod[:eol]), cache_ttl: 86_400) || []
+      c = cycles.select { |x| v == x["cycle"].to_s || v.start_with?("#{x['cycle']}.") }.max_by { |x| x["cycle"].to_s.size } ||
+          cycles.find { |x| x["cycle"].to_s.start_with?("#{v}.") }
+      return older_than_listed(v, cycles) || { line: v, known: false } unless c
+
+      eol = c["eol"]
+      eol_date = eol.is_a?(String) ? (Date.parse(eol) rescue nil) : nil
+      ended = eol == true || (eol_date && eol_date <= Date.today)
+      latest = c["latest"]
+      { line: c["cycle"].to_s, known: true, eol: eol_date&.to_s || (eol == true ? "yes" : "not announced"), ended: ended ? true : false,
+        latest: latest, behind: pin.exact? && latest && Version.parse(latest) && Version.parse(v) &&
+          Version.parse(latest) > Version.parse(v) ? true : false }
+    rescue Error
+      { line: pin.version, known: false }
+    end
+
+    # endoflife.date drops old minor lines (Elasticsearch lists 8.16 onwards, not 8.5). A version older than the
+    # oldest listed line of its major version, when that line has itself ended, ended earlier still.
+    def older_than_listed(version, cycles)
+      mine = Version.parse(version) or return nil
+      major = version.split(".").first
+      same = cycles.select { |x| x["cycle"].to_s.split(".").first == major && x["cycle"].to_s.include?(".") }
+      oldest = same.min_by { |x| Version.parse(x["cycle"].to_s) || Gem::Version.new("0") } or return nil
+      return nil unless mine < Version.parse(oldest["cycle"].to_s)
+
+      eol = oldest["eol"]
+      eol_date = eol.is_a?(String) ? (Date.parse(eol) rescue nil) : nil
+      return nil unless eol == true || (eol_date && eol_date <= Date.today)
+
+      { line: version.split(".")[0, 2].join("."), known: true, ended: true, behind: false, latest: same.first && same.first["latest"],
+        eol: "before #{eol_date || "the #{oldest['cycle']} line"}" }
+    end
+
+    # True when NVD can be asked for CVEs of this pin: an exact version of a product that has a CPE.
+    def cve_checkable?(pin)
+      pin.exact? && !Array(product(pin.runtime)[:cpe]).empty?
+    end
+
     # CVEs whose NVD configurations include this exact version.
     def nvd_findings(pin, api_key: ENV["NVD_API_KEY"], log: nil)
-      prod = PRODUCTS[pin.runtime]
-      found = nvd_cves(prod[:cpe], pin.version, api_key: api_key).map { |cve| build(cve, pin, prod) }
+      prod = product(pin.runtime)
+      found = Array(prod[:cpe]).flat_map { |cpe| nvd_cves(cpe, pin.version, api_key: api_key) }
+                               .uniq { |cve| cve["id"] }.map { |cve| build(cve, pin, prod) }
       log&.call("NVD: #{prod[:label]} #{pin.version}: #{found.size} CVEs")
       found
     end
@@ -250,7 +402,7 @@ module ExposureAudit
         score: f[:score], vector: f[:vector], published: f[:published],
         references: f[:references],
         affects: [{ package: prod[:label], version: pin.version, ecosystem: "runtime", lockfile: pin.where.join(", "),
-                    origin: :runtime, fixed_in: [] }],
+                    origin: SERVICES[pin.runtime] ? :service : :runtime, fixed_in: [] }],
         found_by: ["nvd"]
       )
     end
