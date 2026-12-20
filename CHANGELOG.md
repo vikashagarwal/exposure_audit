@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.1 (2026-12-20)
+
+Gem page and docs only; the scanner is the same as 0.3.0, so results do not change.
+
+- The gem's summary and description (shown on rubygems.org) now cover everything it checks: known-exploited and malicious packages, server and base OS images, GitHub Actions, built bundles, and the SARIF, CycloneDX SBOM and VEX formats.
+- The README packaged in the gem describes the 0.3.0 changes (a "New in 0.3.0" section, the HTML report's filters and Light / Dark theme, the verdict fixes).
+- Documentation link added to the gem's metadata.
+
 ## 0.3.0 (2026-12-20)
 
 Why 0.3.0: this release adds scans (`exploits`, `services`) and report formats (`cyclonedx`, `vex`) that are on by default or new, and changes some verdicts (below), so the same project can show different results than on 0.2.0. Nothing is removed; 0.2.x configs, options and reports still work. To keep 0.2.0's results, pin `exposure_audit "~> 0.2.0"`, or turn the new scans off with `--skip exploits,services`. No slower: on a large Rails app (52,000 files) a scan took 41 s, against 55 s on 0.2.0, because fewer of the searches for an advisory's code are needed.

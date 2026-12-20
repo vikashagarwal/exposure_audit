@@ -5,15 +5,18 @@ require_relative "lib/exposure_audit/version"
 Gem::Specification.new do |s|
   s.name        = "exposure_audit"
   s.version     = ExposureAudit::VERSION
-  s.summary     = "Lists the open vulnerabilities an app's dependencies, runtimes and code are exposed to, with a report"
+  s.summary     = "Lists the open vulnerabilities a Rails app is exposed to, flags known-exploited and malicious packages, and writes a report"
   s.description = <<~DESC
-    Reads every lockfile in a project (Gemfile.lock, package-lock.json, yarn.lock, pnpm-lock.yaml,
-    requirements*.txt, poetry.lock, Pipfile.lock), checks each package against OSV.dev (GitHub advisories,
-    RubySec, npm, PyPI), checks the pinned Ruby and Node.js versions against NVD and endoflife.date, works out
-    whether the app really uses each vulnerable package, also covers what Rails asset pipelines load without a
-    lockfile (import maps, CDN tags, asset gems such as jquery-rails and bootstrap-sass, JavaScript libraries
-    copied into the project), runs bundler-audit, npm audit and Brakeman, and writes an HTML, Markdown and
-    JSON report with what is new and what was fixed since the last run.
+    Finds every open vulnerability a Rails app is exposed to and says whether the app really uses the
+    vulnerable part or only has it installed. Reads every lockfile in the project (Gemfile.lock,
+    package-lock.json, yarn.lock, pnpm-lock.yaml, bun.lock, requirements*.txt, poetry.lock, Pipfile.lock,
+    uv.lock) and what Rails asset pipelines load without one (import maps, CDN tags, asset gems, JavaScript
+    libraries copied into the project or compiled into bundles), plus GitHub Actions, the pinned Ruby and
+    Node.js versions, and the database, cache, web server and base OS images in Dockerfiles and compose files.
+    Checks them against OSV.dev, NVD and endoflife.date, runs bundler-audit, npm audit and Brakeman, marks
+    what attackers already exploit (CISA KEV, EPSS) and malicious packages, and writes HTML, Markdown, JSON,
+    SARIF, CycloneDX SBOM and VEX reports with what is new and what was fixed since the last run.
+    Rails 2.3 to 8.1, Ruby 2.3 to 4.0, macOS, Linux and Windows; your code never leaves the machine.
   DESC
   s.authors     = ["Vikash Agarwal"]
   s.license     = "MIT"
@@ -26,6 +29,7 @@ Gem::Specification.new do |s|
   s.metadata["source_code_uri"] = s.homepage
   s.metadata["bug_tracker_uri"] = "#{s.homepage}/issues"
   s.metadata["changelog_uri"] = "#{s.homepage}/blob/main/CHANGELOG.md"
+  s.metadata["documentation_uri"] = "#{s.homepage}#readme"
 
   # Bundled so the app's Gemfile needs neither; each scan can be turned off in .exposure_audit.yml.
   # The wide Brakeman range lets each Ruby get the newest Brakeman it supports: 4.10 on Ruby 2.3, 5.1 on 2.4,
