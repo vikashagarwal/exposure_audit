@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- README: a "Third-party licenses" section. exposure_audit is MIT; Brakeman (Brakeman Public Use License: commercial uses need a license) and bundler-audit (GPL-3.0-or-later) keep their own licenses, and how to leave Brakeman out.
+
 ## 0.4.0 (2026-12-21)
 
 Why 0.4.0: a new scan (`gem_diff`, on by default) can make a run fail when a gem update looks high risk, the reports gain sections, and the SBOM and VEX gain fields. Nothing is removed; 0.3 configs, options and reports still work. To keep 0.3's exit status, set `gem_diff.fail_on: none` or `--skip gem_diff`. No slower: on a large Rails app a scan with an SBOM and VEX took 38–40 s, against 39–47 s on 0.3.1, with the same findings; `gem_diff` costs nothing when no gem changed. With an empty cache, reviewing 13 changed gems (17 MB of `.gem` files) took the scan from 65 s to 76 s, and on an app with a 1.7 GB repository and 135 changed gems the scan went from 311 s to 71 s, thanks to the pip fix below.

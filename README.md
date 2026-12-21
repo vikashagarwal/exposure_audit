@@ -616,3 +616,16 @@ problem in exposure_audit itself, follow [SECURITY.md](SECURITY.md) instead of o
 
 Released under the [MIT License](https://opensource.org/license/mit). The full text is in
 [LICENSE.txt](LICENSE.txt).
+
+### Third-party licenses
+
+exposure_audit's own code is MIT. It installs two tools as dependencies and runs them as separate programs
+(none of their code is copied into this gem); they come under their own licenses:
+
+| Tool | License | What it means for you |
+|---|---|---|
+| [Brakeman](https://github.com/presidentbeef/brakeman) | [Brakeman Public Use License](https://github.com/presidentbeef/brakeman/blob/main/LICENSE.md) | Free for checking your own software and for non-commercial use. Commercial uses, such as a paid scanning service or shipping it in a product you sell, need a commercial license from Brakeman's maintainer. To leave it out, run with `--skip brakeman` or set `scans.brakeman: false`. |
+| [bundler-audit](https://github.com/rubysec/bundler-audit) | [GPL-3.0-or-later](https://github.com/rubysec/bundler-audit/blob/master/COPYING.txt) | Free to use; it runs as its own program. |
+
+Advisory data is fetched when you run a scan and is not shipped with the gem: OSV.dev, NVD, CISA KEV, FIRST EPSS,
+endoflife.date, ruby-advisory-db and the npm registry each have their own terms of use.
