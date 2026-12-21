@@ -5,7 +5,7 @@ require_relative "lib/exposure_audit/version"
 Gem::Specification.new do |s|
   s.name        = "exposure_audit"
   s.version     = ExposureAudit::VERSION
-  s.summary     = "Lists the open vulnerabilities a Rails app is exposed to, flags known-exploited and malicious packages, and writes a report"
+  s.summary     = "Lists the vulnerabilities a Rails app is really exposed to, says what to fix first, and reviews gem updates before install"
   s.description = <<~DESC
     Finds every open vulnerability a Rails app is exposed to and says whether the app really uses the
     vulnerable part or only has it installed. Reads every lockfile in the project (Gemfile.lock,
@@ -13,15 +13,19 @@ Gem::Specification.new do |s|
     uv.lock) and what Rails asset pipelines load without one (import maps, CDN tags, asset gems, JavaScript
     libraries copied into the project or compiled into bundles), plus GitHub Actions, the pinned Ruby and
     Node.js versions, and the database, cache, web server and base OS images in Dockerfiles and compose files.
-    Checks them against OSV.dev, NVD and endoflife.date, runs bundler-audit, npm audit and Brakeman, marks
-    what attackers already exploit (CISA KEV, EPSS) and malicious packages, and writes HTML, Markdown, JSON,
-    SARIF, CycloneDX SBOM and VEX reports with what is new and what was fixed since the last run.
+    Checks them against OSV.dev, NVD and endoflife.date, runs bundler-audit, npm audit and Brakeman, and marks
+    what attackers already exploit (CISA KEV, EPSS) and malicious packages. Before a gem update is installed,
+    compares the new version with the one before and flags risky changes: a native extension or RubyGems plugin
+    appearing, decode-and-eval code, access to credential or AI-agent config files, new network or shell calls.
+    Writes a report that says what to fix first and which scans ran (HTML, Markdown, JSON, SARIF), plus a
+    CycloneDX SBOM with checksums and the dependency graph, and a VEX with evidence.
     Rails 2.3 to 8.1, Ruby 2.3 to 4.0, macOS, Linux and Windows; your code never leaves the machine.
   DESC
   s.authors     = ["Vikash Agarwal"]
   s.license     = "MIT"
   s.homepage    = "https://github.com/vikashagarwal/exposure_audit"
-  s.files       = Dir["lib/**/*.rb", "lib/**/*.rake", "exe/*", "README.md", "LICENSE.txt", "CHANGELOG.md"]
+  s.files       = Dir["lib/**/*.rb", "lib/**/*.rake", "exe/*", "README.md", "LICENSE.txt", "CHANGELOG.md",
+                       "docs/*.md"]
   s.bindir      = "exe"
   s.executables = ["exposure_audit"]
   s.required_ruby_version = ">= 2.3"

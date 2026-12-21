@@ -6,7 +6,7 @@ module ExposureAudit
   # Runs every enabled scan over one project and returns a Result.
   class Scanner
     Result = Compat.kw_struct(:project, :source_label, :started_at, :finished_at, :config_path, :scans, :manifests,
-                              :packages, :findings, :runtimes, :notes, :history) do
+                              :packages, :findings, :runtimes, :notes, :history, :gem_changes) do
       def open_findings
         findings.reject(&:ignored)
       end
@@ -142,6 +142,7 @@ module ExposureAudit
       end
 
       tool(:brakeman, scans, notes, findings) { Tools.brakeman(@source, @config, log: @log) } if @config.scan?(:brakeman)
+      gem_changes = @config.scan?(:gem_diff) ? gem_diff(manifests, scans, notes) : []
 
       findings = merge(findings)
       enrich(findings, packages)
@@ -174,7 +175,35 @@ module ExposureAudit
 
       Result.new(project: @source.root, source_label: @source.label, started_at: started, finished_at: Time.now,
                  config_path: @config.path, scans: scans, manifests: manifests, packages: packages, findings: findings,
-                 runtimes: runtimes, notes: notes, history: history)
+                 runtimes: runtimes, notes: notes, history: history, gem_changes: gem_changes)
+    end
+
+    # Gems added or updated since the base ref, each reviewed for risky changes (GemDiff).
+    def gem_diff(manifests, scans, notes)
+      base = @config.dig_s("gem_diff", "base") || (@source.ref.nil? && @source.git? ? "HEAD" : nil)
+      unless base
+        scans["gem_diff"] = "nothing to compare (set --base to review gem updates on #{@source.ref || 'this folder'})"
+        return []
+      end
+      changes = GemDiff.changes(@source, manifests, base)
+      if changes.empty?
+        scans["gem_diff"] = "0 changed gems since #{base}"
+        return []
+      end
+      max = @config["gem_diff"]["max_gems"].to_i
+      if max.positive? && changes.size > max
+        notes << "gem_diff: #{changes.size} gems changed since #{base}; only the first #{max} were reviewed (gem_diff.max_gems)."
+        changes = changes.first(max)
+      end
+      @log.call("Gem updates: reviewing #{changes.size} changed gems since #{base}")
+      changes = GemDiff.review(changes, log: @log)
+      changes.select(&:error).each { |c| notes << "gem_diff: #{c.name} #{c.to} could not be reviewed: #{c.error}" }
+      scans["gem_diff"] = "#{changes.size} changed gems since #{base}, #{changes.count { |c| c.risk == 'high' }} high risk"
+      changes
+    rescue Error => e
+      notes << "gem_diff: #{e.message}"
+      scans["gem_diff"] = "failed"
+      []
     end
 
     private

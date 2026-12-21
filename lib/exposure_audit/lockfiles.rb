@@ -66,6 +66,7 @@ module ExposureAudit
     def parse_gemfile_lock(text, path, source)
       specs = {} # name => [version, deps]
       direct = {}
+      checksums = {} # name (ruby platform only) => "sha256=<hex>", from Bundler 2.5+'s CHECKSUMS section
       section = nil
       current = nil
       text.each_line do |line|
@@ -86,6 +87,11 @@ module ExposureAudit
           end
         when "DEPENDENCIES"
           direct[Regexp.last_match(1)] = true if line =~ /\A {2}([^ (!]+)/
+        when "CHECKSUMS"
+          # Platform builds (nokogiri (1.16.0-arm64-darwin)) have their own checksums: keep the plain one only.
+          if line =~ /\A {2}([^ (]+) \(([^)]+)\) (sha256=[0-9a-f]{64})/
+            checksums[Regexp.last_match(1)] = [Regexp.last_match(2), Regexp.last_match(3)]
+          end
         end
       end
       groups = gemfile_groups(source.read(File.join(File.dirname(path), "Gemfile").sub(%r{\A\./}, "")))
@@ -95,7 +101,8 @@ module ExposureAudit
       packages = specs.map do |name, (version, _, sec)|
         Package.new(name: name, version: version, ecosystem: "RubyGems", lockfile: path, direct: direct.key?(name),
                     dev: dev_only.include?(name), parents: parents[name], origin: :lockfile,
-                    note: (sec == "GEM" ? nil : "#{sec.downcase} source"))
+                    note: (sec == "GEM" ? nil : "#{sec.downcase} source"),
+                    integrity: (checksums[name] && checksums[name][0] == version ? checksums[name][1] : nil))
       end
       ruby = text[/^RUBY VERSION\s*\n\s*ruby ([\d.]+)/, 1]
       Manifest.new(path: path, kind: :gemfile_lock, packages: packages, unpinned: [], error: nil).tap do |m|
@@ -264,7 +271,7 @@ module ExposureAudit
           packages << Package.new(name: name, version: info["version"], ecosystem: "npm", lockfile: path,
                                   direct: top && (direct_prod.include?(name) || direct_dev.include?(name)),
                                   dev: info["dev"] ? true : (info["devOptional"] ? nil : false),
-                                  parents: [], origin: :lockfile)
+                                  parents: [], origin: :lockfile, integrity: info["integrity"])
         end
         deps = {}
         data["packages"].each do |key, info|
@@ -288,7 +295,7 @@ module ExposureAudit
             if version =~ /\A\d/
               packages << Package.new(name: name, version: version, ecosystem: "npm",
                                       lockfile: path, direct: parent.nil?, dev: info["dev"] ? true : false,
-                                      parents: parent ? [parent] : [], origin: :lockfile)
+                                      parents: parent ? [parent] : [], origin: :lockfile, integrity: info["integrity"])
             end
             walk.call(info["dependencies"], name)
           end
@@ -315,6 +322,9 @@ module ExposureAudit
         elsif current && line =~ /\A\s+version:?\s+"?([^"\s]+)"?/
           packages << js_package(current, Regexp.last_match(1), path, pkg_json)
           current = nil
+        elsif owner && !packages.empty? && line =~ /\A  integrity "?(sha\d+-[A-Za-z0-9+\/=]+)"?\s*\z/
+          # yarn v1 only; Berry's `checksum:` hashes its own zip, not the npm tarball, so it is left out.
+          packages.last.integrity ||= Regexp.last_match(1)
         elsif owner && line =~ /\A  (optionalD|d)ependencies:?\s*\z/
           in_deps = true
         elsif owner && in_deps && line =~ /\A {4}"?(@?[^"\s:@]+(?:\/[^"\s:@]+)?)"?:?\s/
@@ -339,6 +349,7 @@ module ExposureAudit
 
         pkg = js_package(name, (info.is_a?(Hash) && info["version"]) || version, path, pkg_json)
         pkg.dev = true if info.is_a?(Hash) && info["dev"] == true
+        pkg.integrity = info.dig("resolution", "integrity") if info.is_a?(Hash) && info["resolution"].is_a?(Hash)
         pkg
       end.compact
       Manifest.new(path: path, kind: :pnpm, packages: dedupe(packages), unpinned: [], error: nil)
@@ -367,11 +378,13 @@ module ExposureAudit
 
         deps = Array(info)[2].is_a?(Hash) ? (Array(info)[2]["dependencies"] || {}).keys : []
         deps.each { |d| parents[d] << name }
-        [key, name, version]
+        sri = Array(info)[3]
+        [key, name, version, sri.is_a?(String) && sri =~ /\Asha\d+-/ ? sri : nil]
       end.compact
-      packages = list.map do |key, name, version|
+      packages = list.map do |key, name, version, sri|
         pkg = js_package(name, version, path, pkg_json)
         pkg.direct = false if key != name
+        pkg.integrity = sri
         pkg
       end
       packages.each { |p| p.parents = parents[p.name].uniq }
@@ -508,6 +521,7 @@ module ExposureAudit
         first.direct = list.any?(&:direct)
         first.dev = list.all? { |p| p.dev == true } ? true : (list.any? { |p| p.dev == false } ? false : nil)
         first.parents = list.flat_map { |p| Array(p.parents) }.uniq
+        first.integrity ||= list.map(&:integrity).compact.first
         first
       end
     end

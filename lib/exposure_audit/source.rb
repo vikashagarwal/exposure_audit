@@ -93,7 +93,7 @@ module ExposureAudit
 
     def read(path)
       if @ref
-        out, status = Open3.capture2("git", "-C", @root, "show", "#{@ref}:#{path}", binmode: true)
+        out, status = Open3.capture2("git", "-C", @root, "show", "#{@ref}:#{path}", binmode: true, err: File::NULL)
         status.success? ? Source.text(out) : nil
       else
         full = File.join(@root, path)

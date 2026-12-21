@@ -49,13 +49,16 @@ module ExposureAudit
       [out, err, status]
     end
 
-    # The project's files on disk: the root itself, or (for --ref) a temporary export of that commit.
-    def with_tree(source)
+    # The project's files on disk: the root itself, or (for --ref) a temporary export of that commit. With
+    # `paths`, only those files are exported (a large repository's whole commit can be gigabytes).
+    def with_tree(source, paths: nil)
       return yield(source.root) unless source.ref
 
       dir = Dir.mktmpdir("exposure_audit")
       begin
-        archive, = Open3.capture2("git", "-C", source.root, "archive", "--format=tar", source.ref, binmode: true)
+        cmd = ["git", "-C", source.root, "archive", "--format=tar", source.ref]
+        cmd += ["--"] + paths if paths
+        archive, = Open3.capture2(*cmd, binmode: true)
         untar(archive, dir)
         yield dir
       ensure
@@ -249,6 +252,42 @@ module ExposureAudit
 
     # ------------------------------------------------------------------ pip resolve
 
+    # `rel` (a path written in a file under `dir`) as a project path with "/" separators, or nil when it is
+    # absolute or leaves the project. Plain string work, so it is the same on Windows (no drive letters).
+    def project_path(dir, rel)
+      rel = rel.tr("\\", "/")
+      return nil if rel.start_with?("/") || rel =~ /\A[A-Za-z]:/
+
+      parts = []
+      ((dir == "." ? "" : dir.tr("\\", "/")).split("/") + rel.split("/")).each do |part|
+        next if part.empty? || part == "."
+        return nil if part == ".." && parts.empty?
+
+        part == ".." ? parts.pop : parts << part
+      end
+      parts.empty? ? nil : parts.join("/")
+    end
+
+    # The requirements files pip will read: these, and the files they include with -r / -c, inside the project.
+    def requirement_files(source, paths)
+      seen = []
+      queue = paths.dup
+      until queue.empty?
+        path = queue.shift
+        next if seen.include?(path)
+
+        text = source.read(path) or next
+        seen << path
+        text.each_line do |line|
+          next unless line =~ /\A\s*(?:-r|--requirement|-c|--constraint)(?:\s+|=)(\S+)/
+
+          inc = project_path(File.dirname(path), Regexp.last_match(1))
+          queue << inc if inc
+        end
+      end
+      seen
+    end
+
     # For requirements files with unpinned lines, the exact versions pip would install today (transitive ones
     # too), added to that manifest. Nothing is installed: `pip install --dry-run --report`.
     def python_resolve(source, manifests, config, log: nil)
@@ -260,7 +299,7 @@ module ExposureAudit
       timeout = config["python"]["timeout_minutes"].to_i * 60
       added = 0
       errors = []
-      with_tree(source) do |dir|
+      with_tree(source, paths: requirement_files(source, targets.map(&:path))) do |dir|
         targets.each do |m|
           Dir.mktmpdir("exposure_audit_pip") do |tmp|
             report = File.join(tmp, "report.json")

@@ -5,6 +5,9 @@ require "uri"
 require "json"
 require "fileutils"
 require "digest"
+# Load SHA256 now: Digest loads it lazily, and several scan threads asking for it at once can fail with
+# "Digest::Base cannot be directly inherited" (a Ruby race).
+require "digest/sha2"
 
 module ExposureAudit
   # JSON over HTTPS with retries, plus a small on-disk cache (~/.cache/exposure_audit) so repeat runs
@@ -62,6 +65,58 @@ module ExposureAudit
         raise Error, "#{uri.host}: #{e.message}" if attempt >= tries
 
         sleep(retry_delay(uri, attempt))
+        retry
+      end
+    end
+
+    # Raw bytes (a .gem file), following up to 3 HTTPS redirects, never more than max_bytes. Nil on 404.
+    def get_bytes(url, max_bytes:, tries: 3)
+      4.times do
+        result = fetch_bytes(url, max_bytes, tries)
+        return result unless result.is_a?(Array) # [:redirect, location]
+
+        url = URI.join(url, result[1]).to_s
+      end
+      raise Error, "too many redirects from #{URI(url).host}"
+    end
+
+    def fetch_bytes(url, max_bytes, tries)
+      uri = URI(url)
+      raise Error, "refusing a non-HTTPS download: #{uri.host}" unless uri.scheme == "https"
+
+      attempt = 0
+      begin
+        attempt += 1
+        http = Net::HTTP.new(uri.host, uri.port)
+        http.use_ssl = true
+        http.open_timeout = 15
+        http.read_timeout = 120
+        req = Net::HTTP::Get.new(uri)
+        req["User-Agent"] = USER_AGENT
+        out = nil
+        name = File.basename(uri.path)
+        http.request(req) do |res|
+          case res.code.to_i
+          when 200
+            raise Error, "#{name} is over the #{max_bytes / 1_048_576} MB limit" if res["Content-Length"].to_i > max_bytes
+
+            out = String.new(encoding: Encoding::BINARY)
+            res.read_body do |chunk|
+              out << chunk
+              raise Error, "#{name} is over the #{max_bytes / 1_048_576} MB limit" if out.bytesize > max_bytes
+            end
+          when 301, 302, 303, 307, 308 then out = [:redirect, res["Location"].to_s]
+          when 404 then out = nil
+          when 403, 429, 500..599 then raise RetryableError, "HTTP #{res.code} from #{uri.host}"
+          else raise Error, "HTTP #{res.code} from #{uri.host}"
+          end
+        end
+        out
+      rescue RetryableError, Net::OpenTimeout, Net::ReadTimeout, Errno::ECONNRESET, Errno::ECONNREFUSED,
+             SocketError, OpenSSL::SSL::SSLError, EOFError => e
+        raise Error, "#{uri.host}: #{e.message}" if attempt >= tries
+
+        sleep(2**attempt)
         retry
       end
     end

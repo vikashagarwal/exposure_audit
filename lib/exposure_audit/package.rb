@@ -8,13 +8,17 @@ module ExposureAudit
   #   dev        only in development / test groups or devDependencies (nil = unknown)
   #   parents    names of the packages that depend on it, in the same lockfile
   #   origin     :lockfile, :vendored_gem or :vendored_js
-  Package = Compat.kw_struct(:name, :version, :ecosystem, :lockfile, :direct, :dev, :parents, :origin, :note) do
+  #   integrity  the lockfile's checksum, as written there ("sha512-<base64>", "sha256=<hex>"); only the SBOM uses it
+  Package = Compat.kw_struct(:name, :version, :ecosystem, :lockfile, :direct, :dev, :parents, :origin, :note,
+                             :integrity) do
     def key
       "#{ecosystem}|#{name}|#{version}"
     end
 
     def to_h
-      super.merge(parents: Array(parents).first(10))
+      h = super.merge(parents: Array(parents).first(10))
+      h.delete(:integrity)
+      h
     end
   end
 

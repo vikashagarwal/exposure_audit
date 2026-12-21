@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.4.0 (2026-12-21)
+
+Why 0.4.0: a new scan (`gem_diff`, on by default) can make a run fail when a gem update looks high risk, the reports gain sections, and the SBOM and VEX gain fields. Nothing is removed; 0.3 configs, options and reports still work. To keep 0.3's exit status, set `gem_diff.fail_on: none` or `--skip gem_diff`. No slower: on a large Rails app a scan with an SBOM and VEX took 38–40 s, against 39–47 s on 0.3.1, with the same findings; `gem_diff` costs nothing when no gem changed. With an empty cache, reviewing 13 changed gems (17 MB of `.gem` files) took the scan from 65 s to 76 s, and on an app with a 1.7 GB repository and 135 changed gems the scan went from 311 s to 71 s, thanks to the pip fix below.
+
+Added:
+
+- `gem_diff` scan: reviews every gem added or updated in `Gemfile.lock` since a git ref (`--base REF`, or `HEAD` when the working tree is scanned) before it is installed. The old and new `.gem` files are downloaded from rubygems.org and read as data (never installed or run; cached for good). High risk: a native extension or RubyGems plugin appears, decode-and-eval code, new references to credential files or tokens, or to AI coding-agent config files. Medium: new network or shell calls, reading every environment variable, long encoded blobs, new executables or runtime dependencies, the source or homepage moving to another owner, a release after 2+ years of silence, a new gem first published less than 30 days ago. Low: a release under 3 days old, a major version jump. A high-risk update exits with status 1 (`gem_diff.fail_on`). Shown in the summary, a red banner, a "Gem updates to review" section in HTML and Markdown, and `gem_updates` in JSON.
+- **Fix first**: one row per vulnerable package, in the order to fix them, with the action (the lowest version that fixes every advisory on it, remove a malicious package, or no fix yet), where it sits, how it is pulled in, and severity, exploit activity and exposure as separate columns with the evidence. In HTML, Markdown, JSON (`fix_first`) and the top three in the command-line summary.
+- **What was checked**: every scan with its status (checked, nothing to check, turned off, did not run). A scan that did not run gets an amber banner, a "Not checked" line in the summary and in Markdown, and `coverage` in JSON, so a report with no findings is not mistaken for a full check.
+- Clickable banners: the known-exploited, malicious and really-exposed banners link to the finding when there is one (and name it), and open the findings filtered to them when there are several. Findings have anchors (`#f-CVE-…`).
+- SBOM: each package's checksum from its lockfile (`hashes`: Gemfile.lock `CHECKSUMS`, and the `integrity` of package-lock v1–v3, yarn v1, pnpm and bun) and the dependency graph (`dependencies`: the project's direct packages, and which package pulls in which).
+- VEX: up to three evidence lines per finding (in `detail` and as `exposure_audit:evidence` properties), and the justification for each kind of "not affected": `requires_environment` for development, test and build tooling, `code_not_reachable` for unused copies and tooling scripts. "Needs review" findings stay `in_triage` with no justification, as CycloneDX allows one only for `not_affected`.
+
+Docs:
+
+- README: a quick start (install, run, read the result), "What it does not check", a short compatibility table, "How it works", reviewing gem updates, Fix first and What was checked. The CI example passes `--base` on pull requests.
+- New `docs/architecture.md` (the steps from files to reports, the file behind each, adding a scan) and `docs/compatibility.md` (the Rails, Node.js, Ruby and OS details moved out of the README). Both ship in the gem.
+
+Fixed:
+
+- Reading a file that a git ref does not have no longer prints git's "fatal: path … does not exist" message.
+- `--ref` scans no longer export the whole commit to resolve unpinned Python requirements: only the requirements files (and the files they include with `-r` / `-c`) are exported. On a 1.7 GB repository this took minutes and held the archive in memory.
+- A scan could stop with "Digest::Base cannot be directly inherited" when several lookup threads started at once (a Ruby race in loading `Digest::SHA256`); it is now loaded up front.
+
 ## 0.3.1 (2026-12-20)
 
 Gem page and docs only; the scanner is the same as 0.3.0, so results do not change.

@@ -76,6 +76,7 @@ module ExposureAudit
           p.banner = "Usage: exposure_audit [scan] [PATH] [options]\n\n" \
                      "Lists the open vulnerabilities the project's packages, runtimes and code are exposed to, and writes a report.\n\n"
           p.on("--ref REF", "Scan a git ref (e.g. origin/main) without checking it out") { |v| o[:ref] = v }
+          p.on("--base REF", "Review gems changed in Gemfile.lock since this git ref (default: HEAD for the working tree)") { |v| o[:base] = v }
           p.on("--config FILE", "Settings file (default: PATH/#{Config::FILE_NAME})") { |v| o[:config] = v }
           p.on("-o", "--output DIR", "Report folder (default: report.output from the config)") { |v| o[:output] = v }
           p.on("-f", "--format LIST", Array, "Report formats: html,md,json,sarif,cyclonedx,vex") { |v| o[:formats] = v }
@@ -108,7 +109,7 @@ module ExposureAudit
         dir = File.expand_path(config["report"]["output"].to_s, root)
         files = Report.new(result, config).write(dir, Array(config["report"]["formats"]))
         result.history&.save(run_summary(result, o))
-        summary(result, files)
+        summary(result, files, config)
         exit_status(result, config)
       end
 
@@ -131,6 +132,7 @@ module ExposureAudit
         config.data["runtimes"]["ruby"] = o[:ruby] if o[:ruby]
         config.data["runtimes"]["node"] = o[:node] if o[:node]
         config.data["report"]["history"] = false if o[:no_history]
+        config.data["gem_diff"]["base"] = o[:base] if o[:base]
       end
 
       def run_summary(result, o)
@@ -141,7 +143,7 @@ module ExposureAudit
           "fixed" => result.history ? result.history.fixed.size : 0 }
       end
 
-      def summary(result, files)
+      def summary(result, files, config = nil)
         c = result.counts
         s = c[:by_severity]
         e = c[:by_exposure]
@@ -161,11 +163,33 @@ module ExposureAudit
           aff = f.affects.map { |a| "#{a[:package]} #{a[:version]}" }.uniq.first(2).join(", ")
           @out.puts "    #{f.primary_id.ljust(20)} #{f.severity.ljust(9)} #{aff}#{f.malicious? ? '  MALICIOUS' : ''}#{f.kev ? '  KNOWN EXPLOITED' : ''}#{f.is_new ? '  NEW' : ''}"
         end
+        changes = Array(result.gem_changes)
+        unless changes.empty?
+          risky = changes.select { |g| %w[high medium].include?(g.risk) }
+          @out.puts "  Gem updates: #{changes.size} reviewed · high risk #{changes.count { |g| g.risk == 'high' }} · medium #{changes.count { |g| g.risk == 'medium' }}"
+          risky.first(5).each do |g|
+            @out.puts "    #{g.risk.upcase.ljust(7)} #{g.name} #{g.from || '(new)'} -> #{g.to}: #{g.signals.first[:text]}"
+          end
+        end
+        if config
+          gaps = Remediation.gaps(result, config)
+          @out.puts "  Not checked: #{gaps.map { |g| "#{g[:scan]} (#{g[:detail]})" }.join(', ')}" unless gaps.empty?
+          plan = Remediation.plan(result)
+          unless plan.empty?
+            @out.puts "  Fix first:"
+            plan.first(3).each { |r| @out.puts "    #{"#{r[:package]} #{r[:version]}".ljust(28)} #{r[:action]}" }
+          end
+        end
         result.notes.first(5).each { |n| @out.puts "  note: #{n[0, 200]}" }
         @out.puts "  Report: #{files.first}" unless files.empty?
       end
 
       def exit_status(result, config)
+        risk = config["gem_diff"]["fail_on"].to_s
+        if risk != "none"
+          limit = GemDiff::RISK_ORDER.fetch(risk, 0)
+          return 1 if Array(result.gem_changes).any? { |g| GemDiff::RISK_ORDER.fetch(g.risk, 3) <= limit }
+        end
         threshold = config.fail_on
         return 0 if threshold == "none"
 

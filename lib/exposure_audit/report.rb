@@ -86,6 +86,50 @@ module ExposureAudit
       @cyclonedx ||= CycloneDx.new(@r)
     end
 
+    def plan
+      @plan ||= Remediation.plan(@r)
+    end
+
+    def coverage
+      @coverage ||= Remediation.coverage(@r, @config)
+    end
+
+    def gaps
+      coverage.select { |c| c[:state] == :failed }
+    end
+
+    PLAN_ROWS = 25
+    RISK_COLOR = { "high" => "var(--t-high)", "medium" => "var(--t-mod)", "low" => "var(--t-low)", "none" => "var(--t-ok)", "unknown" => "var(--review)" }.freeze
+
+    def gem_changes
+      Array(@r.gem_changes)
+    end
+    COVERAGE_LABEL = { ran: "checked", none: "nothing to check", off: "turned off", failed: "DID NOT RUN" }.freeze
+
+    def plan_json
+      plan.map do |r|
+        { action: r[:action], package: r[:package], version: r[:version], ecosystem: r[:ecosystem], where: r[:where],
+          dependency_path: r[:path], severity: r[:severity], known_exploited: r[:kev] ? true : false,
+          cisa_kev_added: r[:kev] && r[:kev][:added], epss: r[:epss], malicious: r[:malicious],
+          exposure: r[:exposure], exposure_label: EXPOSURE_LABEL.fetch(r[:exposure], r[:exposure]),
+          reason: r[:reason], advisories: r[:advisories], evidence: r[:evidence] }
+      end
+    end
+
+    # One finding: a link to it. Several: Findings filtered to them.
+    def banner_href(list, filter)
+      return %(href="#f-#{h list.first.primary_id}") if list.size == 1
+
+      %(href="#findings" onclick="return showFiltered('#{filter}')")
+    end
+
+    def exploit_text(r)
+      parts = []
+      parts << "KNOWN EXPLOITED" if r[:kev]
+      parts << "EPSS #{format('%.1f', r[:epss].to_f * 100)}%" if r[:epss]
+      parts.empty? ? "—" : parts.join(" · ")
+    end
+
     def full_list?
       @config["report"]["full_package_list"] ? true : false
     end
@@ -94,7 +138,7 @@ module ExposureAudit
       {
         tool: "exposure_audit #{VERSION}", project: @r.project, source: @r.source_label,
         started_at: @r.started_at.iso8601, finished_at: @r.finished_at.iso8601, config: @r.config_path,
-        scans: @r.scans, counts: @counts, runtimes: @r.runtimes, notes: @r.notes,
+        scans: @r.scans, coverage: coverage, counts: @counts, fix_first: plan_json, gem_updates: gem_changes.map(&:to_h), runtimes: @r.runtimes, notes: @r.notes,
         manifests: @r.manifests.map(&:to_h),
         whats_new: whats_new_h,
         findings: @r.findings.map { |f| f.to_h.merge(exposure_label: exposure_label(f), links: links_for(f).map { |u, l| { url: u, label: l } }) },
@@ -149,7 +193,30 @@ module ExposureAudit
       md << "| #{c[:total]} | #{s['CRITICAL']} | #{s['HIGH']} | #{s['MODERATE']} | #{s['LOW']} | #{c[:by_exposure]['Yes']} | #{c[:by_exposure]['Likely']} | #{c[:packages]} | #{c[:ignored]} |\n\n"
       md << "**Malicious packages: #{c[:malicious]}** — remove them and treat the machines that installed them as compromised.\n\n" if c[:malicious].positive?
       md << "**Known exploited (CISA KEV): #{c[:known_exploited]}** — attackers are using these now: fix them first.\n\n" if c[:known_exploited].positive?
-      md << "**Scans:** #{@r.scans.map { |k, v| "#{k} (#{v})" }.join(', ')}\n\n"
+      unless gaps.empty?
+        md << "**Not checked: #{gaps.map { |g| "#{g[:scan]} (#{g[:detail]})" }.join(', ')}.** No findings from these does not mean nothing is there.\n\n"
+      end
+      unless gem_changes.empty?
+        md << "## Gem updates to review\n\nGems added or updated in the lockfile, compared with the version before (both .gem files read as data, nothing run). A high risk is not proof of malware: read the diff before installing.\n\n"
+        md << "| Risk | Gem | From | To | Published | What changed |\n|---|---|---|---|---|---|\n"
+        gem_changes.each do |g|
+          what = g.error ? "could not be reviewed: #{g.error}" : (g.signals.empty? ? "nothing risky found" : g.signals.map { |x| "#{x[:level]}: #{x[:text]}#{x[:where].empty? ? '' : " (#{x[:where].join(', ')})"}" }.join("<br>"))
+          md << "| #{g.risk == 'high' ? '**HIGH**' : g.risk} | #{md_cell(g.name)} | #{g.from || 'new'} | #{g.to} | #{g.published || '—'} | #{md_cell(what)} |\n"
+        end
+        md << "\n"
+      end
+      unless plan.empty?
+        md << "## Fix first\n\nOne row per vulnerable package, in the order to fix them. Severity, exploit activity and exposure are separate signals. Packages that are only installed for development, test or build are left out.\n\n"
+        md << "| # | Action | Package | Where, and how it is pulled in | Severity | Exploited | Is the app exposed? | Advisories | Evidence |\n|---|---|---|---|---|---|---|---|---|\n"
+        plan.first(PLAN_ROWS).each_with_index do |r, i|
+          md << "| #{i + 1} | #{md_cell(r[:action])} | #{md_cell("#{r[:package]} #{r[:version]}")}#{r[:malicious] ? ' **MALICIOUS**' : ''} | #{md_cell([r[:where].first(2).join(', '), r[:path]].compact.join(' — '))} | #{r[:severity]} | #{exploit_text(r)} | #{EXPOSURE_LABEL.fetch(r[:exposure], r[:exposure])} | #{r[:advisories].first(6).join(', ')}#{r[:advisories].size > 6 ? ", +#{r[:advisories].size - 6}" : ''} | #{md_cell(r[:evidence].join(', '))} |\n"
+        end
+        md << "\n#{plan.size - PLAN_ROWS} more in the findings below.\n" if plan.size > PLAN_ROWS
+        md << "\n"
+      end
+      md << "## What was checked\n\n| Scan | Status | Detail |\n|---|---|---|\n"
+      coverage.each { |c| md << "| #{c[:scan]} | #{c[:state] == :failed ? '**DID NOT RUN**' : COVERAGE_LABEL[c[:state]]} | #{md_cell([c[:detail], c[:note]].compact.join(' — '))} |\n" }
+      md << "\n"
       unless @r.runtimes.empty?
         md << "## Runtimes, services and base images\n\n| Runtime | Version | Pinned in | Support | CVEs |\n|---|---|---|---|---|\n"
         @r.runtimes.each { |rt| md << "| #{rt[:label] || rt[:runtime]} | #{rt[:version]} | #{rt[:where].join(', ')} | #{eol_text(rt)} | #{rt[:exact] ? rt[:cves] : (rt[:kind] == 'base OS image' ? 'not checked (OS image)' : 'not checked (line only)')} |\n" }
@@ -291,6 +358,10 @@ module ExposureAudit
         .banner { margin-top: 14px; border-radius: 8px; padding: 10px 14px; font-weight: 600; display: flex; gap: 10px; align-items: center; }
         .banner.red { background: #5C1010; } .banner.amber { background: #5A4310; } .banner.green { background: #14432A; }
         .banner small { font-weight: 400; color: #E3E7EC; }
+        .banner a.banner-link { color: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+        tbody.f:target td, tbody.f.flash td { background: var(--flash, #FFF4CC); transition: background 1.5s; }
+        :root { --t-crit:#8E0B0B; --t-high:#C0392B; --t-mod:#B9770E; --t-low:#2874A6; --t-ok:#1E8449; }
+        :root[data-theme="dark"] { --flash: #4A3F12; --t-crit:#FF7B72; --t-high:#FF7B72; --t-mod:#E3B341; --t-low:#79C0FF; --t-ok:#56D364; }
         nav { position: sticky; top: 0; z-index: 5; background: var(--panel); border-bottom: 1px solid var(--line); }
         nav .wrap { display: flex; gap: 4px; overflow-x: auto; padding-top: 6px; padding-bottom: 6px; }
         nav a { color: var(--muted); padding: 5px 10px; border-radius: 6px; font-size: 13px; white-space: nowrap; }
@@ -318,6 +389,9 @@ module ExposureAudit
         tr.detail .why { margin: 4px 0; } tr.detail .ev { margin: 2px 0 2px 12px; }
         .ignored td { opacity: .55; }
         .sev { color: #fff; border-radius: 4px; padding: 1px 6px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+        .small { font-size: 11px; }
+        .nowrap { white-space: nowrap; }
+        .scroll-x { overflow-x: auto; } table.plan td { vertical-align: top; } table.plan .act { min-width: 190px; } table.plan .where { min-width: 150px; max-width: 260px; overflow-wrap: anywhere; } table.plan .exp { min-width: 200px; max-width: 300px; overflow-wrap: anywhere; }
         code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
         .muted { color: var(--muted); }
         .chip { display: inline-block; border: 1px solid var(--line); border-radius: 10px; padding: 0 7px; font-size: 11px; margin: 2px 3px 0 0; background: var(--panel); white-space: nowrap; }
@@ -345,17 +419,30 @@ module ExposureAudit
         <h1>Exposure audit — <%= h File.basename(@r.project) %></h1>
         <div class="meta">Checked <%= h @r.source_label %> · <%= h @r.finished_at.strftime("%d %b %Y %H:%M") %> · took <%= (@r.finished_at - @r.started_at).round %> s · exposure_audit <%= h VERSION %><%= @r.config_path ? " · config #{h @r.config_path}" : " · default settings" %></div>
         <% if c[:malicious].positive? -%>
-          <div class="banner red">⚠ <%= c[:malicious] %> malicious package<%= c[:malicious] == 1 ? "" : "s" %> installed. <small>Remove <%= c[:malicious] == 1 ? "it" : "them" %>, then rotate the secrets of every machine that installed <%= c[:malicious] == 1 ? "it" : "them" %>.</small></div>
+          <% bad = pkg.select { |f| !f.ignored && f.malicious? } -%>
+          <div class="banner red"><a class="banner-link" <%= banner_href(bad, "mal") %>>⚠ <%= c[:malicious] %> malicious package<%= c[:malicious] == 1 ? "" : "s" %> installed<%= bad.size == 1 ? ": #{h bad.first.affects.first[:package]} #{h bad.first.affects.first[:version]}" : "" %> →</a> <small>Remove <%= c[:malicious] == 1 ? "it" : "them" %>, then rotate the secrets of every machine that installed <%= c[:malicious] == 1 ? "it" : "them" %>.</small></div>
         <% elsif c[:known_exploited].positive? -%>
-          <div class="banner red">⚠ <%= c[:known_exploited] %> finding<%= c[:known_exploited] == 1 ? " is" : "s are" %> on CISA's Known Exploited list. <small>Attackers are using <%= c[:known_exploited] == 1 ? "it" : "them" %> now: fix <%= c[:known_exploited] == 1 ? "it" : "these" %> first.</small></div>
+          <% kev = @r.findings.select { |f| !f.ignored && f.kev } -%>
+          <div class="banner red"><a class="banner-link" <%= banner_href(kev, "kev") %>>⚠ <%= c[:known_exploited] %> finding<%= c[:known_exploited] == 1 ? " is" : "s are" %> on CISA's Known Exploited list<%= kev.size == 1 ? ": #{h kev.first.primary_id} (#{h kev.first.affects.map { |a| "#{a[:package]} #{a[:version]}" }.uniq.first(2).join(', ')})" : "" %> →</a> <small>Attackers are using <%= c[:known_exploited] == 1 ? "it" : "them" %> now: fix <%= c[:known_exploited] == 1 ? "it" : "these" %> first.</small></div>
         <% elsif c[:by_exposure]["Yes"].positive? -%>
-          <div class="banner amber"><%= c[:by_exposure]["Yes"] %> finding<%= c[:by_exposure]["Yes"] == 1 ? " is" : "s are" %> really exposed. <small>The app's own code uses the vulnerable package: start there.</small></div>
+          <% yes = pkg.select { |f| !f.ignored && f.exposure && f.exposure[:verdict] == "Yes" } -%>
+          <div class="banner amber"><a class="banner-link" <%= banner_href(yes, "v:Yes") %>><%= c[:by_exposure]["Yes"] %> finding<%= c[:by_exposure]["Yes"] == 1 ? " is" : "s are" %> really exposed<%= yes.size == 1 ? ": #{h yes.first.primary_id}" : "" %> →</a> <small>The app's own code uses the vulnerable package: start there.</small></div>
         <% else -%>
-          <div class="banner green">✓ Nothing really exposed. <small><%= c[:total] %> open finding<%= c[:total] == 1 ? "" : "s" %> to review<%= c[:total].zero? ? "" : " when you can" %>.</small></div>
+          <div class="banner green">✓ Nothing really exposed<%= gaps.empty? ? "" : " in what was checked" %>. <small><%= c[:total] %> open finding<%= c[:total] == 1 ? "" : "s" %> to review<%= c[:total].zero? ? "" : " when you can" %>.</small></div>
+        <% end -%>
+        <% risky = gem_changes.select { |g| g.risk == "high" } -%>
+        <% unless risky.empty? -%>
+          <div class="banner red"><a class="banner-link" href="#gem-updates">⚠ <%= risky.size %> gem update<%= risky.size == 1 ? " looks" : "s look" %> risky: <%= h risky.first(3).map { |g| "#{g.name} #{g.to}" }.join(", ") %> →</a> <small>Read the diff before installing.</small></div>
+        <% end -%>
+        <% unless gaps.empty? -%>
+          <div class="banner amber">⚠ <%= gaps.size %> scan<%= gaps.size == 1 ? "" : "s" %> did not run: <%= h gaps.map { |g| g[:scan] }.join(", ") %>. <small>No findings from <%= gaps.size == 1 ? "it" : "them" %> does not mean nothing is there. <a href="#coverage" style="color:inherit">What was checked</a></small></div>
         <% end -%>
       </div></header>
       <nav><div class="wrap">
         <a href="#summary">Summary</a>
+        <% unless plan.empty? %><a href="#fix-first">Fix first (<%= plan.size %>)</a><% end %>
+        <% unless gem_changes.empty? %><a href="#gem-updates">Gem updates (<%= gem_changes.size %>)<%= gem_changes.any? { |g| g.risk == "high" } ? " ⚠" : "" %></a><% end %>
+        <a href="#coverage">What was checked<%= gaps.empty? ? "" : " ⚠" %></a>
         <% unless @r.runtimes.empty? %><a href="#runtimes">Runtimes and services</a><% end %>
         <a href="#whats-new">What's new</a>
         <a href="#findings">Findings (<%= pkg.size %>)</a>
@@ -370,8 +457,8 @@ module ExposureAudit
         <div class="card wide"><div class="k">Open findings</div><div class="v"><%= c[:total] %></div>
           <% if c[:total].positive? -%><div class="bar" title="Critical <%= s['CRITICAL'] %> · High <%= s['HIGH'] %> · Moderate <%= s['MODERATE'] %> · Low <%= s['LOW'] %> · Unrated <%= s['UNRATED'] %>"><% { "CRITICAL" => "crit", "HIGH" => "high", "MODERATE" => "mod", "LOW" => "low", "UNRATED" => "unr" }.each do |k, v| %><% if s[k].positive? %><span style="width:<%= (100.0 * s[k] / c[:total]).round(2) %>%;background:var(--<%= v %>)"></span><% end %><% end %></div><% end -%>
           <div class="s">Critical <%= s["CRITICAL"] %> · High <%= s["HIGH"] %> · Moderate <%= s["MODERATE"] %> · Low <%= s["LOW"] %></div></div>
-        <% if c[:malicious].positive? -%><div class="card"><div class="k">Malicious packages</div><div class="v" style="color:var(--crit)"><%= c[:malicious] %></div><div class="s">remove; treat installers as compromised</div></div><% end -%>
-        <div class="card<%= c[:known_exploited].zero? ? ' zero' : '' %>"><div class="k">Known exploited</div><div class="v" style="color:var(--crit)"><%= c[:known_exploited] %></div><div class="s">on CISA's KEV list: fix first</div></div>
+        <% if c[:malicious].positive? -%><div class="card"><div class="k">Malicious packages</div><div class="v" style="color:var(--t-crit)"><%= c[:malicious] %></div><div class="s">remove; treat installers as compromised</div></div><% end -%>
+        <div class="card<%= c[:known_exploited].zero? ? ' zero' : '' %>"><div class="k">Known exploited</div><div class="v" style="color:var(--t-crit)"><%= c[:known_exploited] %></div><div class="s">on CISA's KEV list: fix first</div></div>
         <div class="card<%= c[:by_exposure]['Yes'].zero? ? ' zero' : '' %>"><div class="k">Really exposed</div><div class="v" style="color:var(--high)"><%= c[:by_exposure]["Yes"] %></div><div class="s">the app's code loads it and it ships</div></div>
         <div class="card<%= c[:by_exposure]['Likely'].zero? ? ' zero' : '' %>"><div class="k">Probably exposed</div><div class="v" style="color:var(--mod)"><%= c[:by_exposure]["Likely"] %></div><div class="s">ships inside something the app uses</div></div>
         <div class="card<%= c[:by_exposure]['Needs review'].zero? ? ' zero' : '' %>"><div class="k">Needs review</div><div class="v" style="color:var(--review)"><%= c[:by_exposure]["Needs review"] %></div><div class="s">cannot tell from the code</div></div>
@@ -381,9 +468,46 @@ module ExposureAudit
         <div class="card"><div class="k">Code (Brakeman)</div><div class="v"><%= c[:by_kind][:code] %></div><div class="s"><%= h(@r.scans["brakeman"] || "not run") %></div></div>
         <div class="card<%= c[:ignored].zero? ? ' zero' : '' %>"><div class="k">Ignored</div><div class="v"><%= c[:ignored] %></div><div class="s">accepted in the config</div></div>
       </div>
-      <p class="muted">Scans: <% @r.scans.each do |k, v| %><span class="chip"><%= h k %>: <%= h v %></span><% end %>
-      <% skipped = Config::SCANS.reject { |x| @config.scan?(x) } %><%= skipped.empty? ? "" : " · turned off: #{h skipped.join(', ')}" %></p>
       </section>
+
+      <% unless plan.empty? -%>
+      <h2 id="fix-first">Fix first <span class="count">(<%= plan.size %> package<%= plan.size == 1 ? "" : "s" %>)</span></h2>
+      <p class="muted">One row per vulnerable package, in the order to fix them. Severity, exploit activity and exposure are separate signals; a package is higher when it is malicious, known exploited or really used. Packages only installed for development, test or build are left out (they are in Findings).</p>
+      <div class="scroll-x"><table class="plan"><tr><th>#</th><th>Action</th><th>Package</th><th>Where, and how it is pulled in</th><th>Severity</th><th>Exploited</th><th>Is the app exposed?</th><th>Advisories</th></tr>
+      <% plan.first(PLAN_ROWS).each_with_index do |r, i| -%>
+        <tr><td class="muted"><%= i + 1 %></td><td><div class="act"><strong><%= h r[:action] %></strong></div></td>
+        <td class="mono"><%= h r[:package] %> <%= h r[:version] %><% if r[:malicious] %> <span class="chip red">MALICIOUS</span><% end %></td>
+        <td class="mono"><div class="where"><%= h r[:where].first(2).join(", ") %><%= r[:where].size > 2 ? " +#{r[:where].size - 2}" : "" %><% if r[:path] %><div class="muted"><%= h r[:path] %></div><% end %></div></td>
+        <td><span class="sev" style="background:<%= SEV_COLOR.fetch(r[:severity].to_s, '#5A6473') %>"><%= h r[:severity] %></span></td>
+        <td><% if r[:kev] %><span class="chip red" title="On CISA's KEV list since <%= h r[:kev][:added] %>">KNOWN EXPLOITED</span><% end %><% if r[:epss] %><span class="chip" title="Chance of exploitation in the next 30 days (FIRST EPSS)">EPSS <%= format("%.1f", r[:epss].to_f * 100) %>%</span><% end %><% unless r[:kev] || r[:epss] %><span class="muted">—</span><% end %></td>
+        <td><div class="exp"><strong style="color:<%= EXP_COLOR[r[:exposure]] %>"><%= h EXPOSURE_LABEL.fetch(r[:exposure], r[:exposure]) %></strong><div class="muted small"><%= h r[:reason].to_s[0, 160] %><%= r[:reason].to_s.size > 160 ? "…" : "" %></div><% unless r[:evidence].empty? %><div class="mono small"><%= r[:evidence].map { |e| h e }.join("<br>") %></div><% end %></div></td>
+        <td><% r[:advisories].first(6).each do |id| %><a class="chip" href="#f-<%= h id %>"><%= h id %></a><% end %><%= r[:advisories].size > 6 ? "+#{r[:advisories].size - 6}" : "" %></td></tr>
+      <% end -%>
+      </table></div>
+      <% if plan.size > PLAN_ROWS %><p class="muted"><%= plan.size - PLAN_ROWS %> more in <a href="#findings">Findings</a>.</p><% end %>
+      <% end -%>
+
+      <% unless gem_changes.empty? -%>
+      <h2 id="gem-updates">Gem updates to review <span class="count">(<%= gem_changes.size %>)</span></h2>
+      <p class="muted">Gems added or updated in the lockfile since <%= h(@config.dig_s("gem_diff", "base") || "HEAD") %>, each compared with the version before. Both .gem files are downloaded from rubygems.org and read as data; nothing is installed or run. A high risk is not proof of malware: read the diff before installing.</p>
+      <div class="scroll-x"><table class="plan"><tr><th>Risk</th><th>Gem</th><th>From → to</th><th>Published</th><th>What changed</th></tr>
+      <% gem_changes.each do |g| -%>
+        <tr><td><strong style="color:<%= RISK_COLOR.fetch(g.risk.to_s, 'var(--review)') %>"><%= h g.risk.to_s.upcase %></strong></td>
+        <td class="mono nowrap"><a href="https://rubygems.org/gems/<%= h g.name %>/versions/<%= h g.to %>"><%= h g.name %></a><div class="muted small"><%= h g.lockfile %></div></td>
+        <td class="mono nowrap"><%= h(g.from || "new gem") %> → <%= h g.to %></td>
+        <td class="mono small"><%= h(g.published || "—") %></td>
+        <td><% if g.error %><span class="bad">Could not be reviewed: <%= h g.error %></span><% elsif g.signals.empty? %><span class="ok">Nothing risky found</span><% else %><% g.signals.each do |x| %><div><strong style="color:<%= RISK_COLOR[x[:level]] %>"><%= h x[:level] %></strong> <%= h x[:text] %><% unless x[:where].empty? %><div class="mono small muted"><%= x[:where].map { |w| h w }.join("<br>") %></div><% end %></div><% end %><% end %></td></tr>
+      <% end -%>
+      </table></div>
+      <% end -%>
+
+      <h2 id="coverage">What was checked</h2>
+      <% unless gaps.empty? %><div class="empty bad">⚠ <%= gaps.size %> scan<%= gaps.size == 1 ? "" : "s" %> did not run, so this report is incomplete: <%= h gaps.map { |g| g[:scan] }.join(", ") %>.</div><% end %>
+      <table class="coverage"><tr><th>Scan</th><th>Status</th><th>Detail</th></tr>
+      <% coverage.each do |cv| -%>
+        <tr><td class="mono"><%= h cv[:scan] %></td><td class="<%= { ran: 'ok', none: 'muted', off: 'muted', failed: 'bad' }[cv[:state]] %>"><%= h COVERAGE_LABEL[cv[:state]] %></td><td><%= h cv[:detail] %><% if cv[:note] %><div class="muted small"><%= h cv[:note].to_s[0, 300] %></div><% end %></td></tr>
+      <% end -%>
+      </table>
 
       <% unless @r.runtimes.empty? -%>
       <h2 id="runtimes">Runtimes, services and base images</h2>
@@ -434,7 +558,7 @@ module ExposureAudit
       </div>
       <table id="findings-table"><thead><tr><th>Advisory</th><th>Severity</th><th>Affects</th><th>Fixed in</th><th>Is the app exposed?</th><th>Found by</th></tr></thead>
       <% pkg.each do |f| -%>
-        <tbody class="f s-<%= h f.severity %><%= f.ignored ? ' ignored' : '' %>" data-v="<%= h(f.ignored ? 'ignored' : (f.exposure && f.exposure[:verdict])) %>" data-kev="<%= f.kev ? 1 : 0 %>" data-mal="<%= f.malicious? ? 1 : 0 %>" data-new="<%= f.is_new ? 1 : 0 %>" data-sev="<%= h f.severity %>">
+        <tbody id="f-<%= h f.primary_id %>" class="f s-<%= h f.severity %><%= f.ignored ? ' ignored' : '' %>" data-v="<%= h(f.ignored ? 'ignored' : (f.exposure && f.exposure[:verdict])) %>" data-kev="<%= f.kev ? 1 : 0 %>" data-mal="<%= f.malicious? ? 1 : 0 %>" data-new="<%= f.is_new ? 1 : 0 %>" data-sev="<%= h f.severity %>">
         <tr>
           <td><a href="<%= h link(f) %>"><strong><%= h f.primary_id %></strong></a><% (f.all_ids - [f.primary_id]).first(3).each do |a| %><br><small class="muted"><%= h a %></small><% end %><br>
             <%= f.malicious? ? "<span class='chip red'>MALICIOUS</span>" : "" %><%= f.kev ? "<span class='chip red' title='#{h Exploits.label(f)}'>KNOWN EXPLOITED</span>" : "" %><%= f.epss ? "<span class='chip' title='Chance of exploitation in the next 30 days (FIRST EPSS)'>EPSS #{format('%.1f', f.epss[:score] * 100)}%</span>" : "" %><%= f.kind == :runtime ? "<span class='chip'>#{f.affects.any? { |a| a[:origin] == :service } ? 'service' : 'runtime'}</span>" : "" %><%= f.is_new ? "<span class='chip new'>NEW</span>" : "" %><%= f.recent ? "<span class='chip'>published #{h f.published}</span>" : "" %></td>
@@ -461,6 +585,14 @@ module ExposureAudit
           var mode = "all";
           var btns = document.querySelectorAll("#ftools button");
           btns.forEach(function (b) { b.addEventListener("click", function () { mode = b.getAttribute("data-f"); btns.forEach(function (x) { x.classList.toggle("on", x === b); }); applyFilters(); }); });
+          // From a banner: show only that group in Findings and scroll there.
+          window.showFiltered = function (f) {
+            var b = document.querySelector('#ftools button[data-f="' + f + '"]');
+            if (b) b.click();
+            var q = document.getElementById("fq"); if (q && q.value) { q.value = ""; applyFilters(); }
+            document.getElementById("findings").scrollIntoView();
+            return false;
+          };
           window.applyFilters = function () {
             var q = document.getElementById("fq").value.toLowerCase(), shown = 0;
             document.querySelectorAll("#findings-table tbody.f").forEach(function (tb) {

@@ -158,12 +158,12 @@ module ExposureAudit
         g = groups[name]
         if a[:dev] == true
           if g && g[:groups].include?(:assets)
-            return { verdict: "Unlikely", reason: "Only in the Gemfile's assets group, which Rails 3.1/3.2 loads to build assets, not when the app runs.", evidence: [] }
+            return { verdict: "Unlikely", why: :environment, reason: "Only in the Gemfile's assets group, which Rails 3.1/3.2 loads to build assets, not when the app runs.", evidence: [] }
           end
-          return { verdict: "Unlikely", reason: "Only in the development/test groups#{via(a)}.", evidence: [] }
+          return { verdict: "Unlikely", why: :environment, reason: "Only in the development/test groups#{via(a)}.", evidence: [] }
         end
         if dir =~ TOOLING_DIR
-          return { verdict: "Unlikely", reason: "Only in #{a[:lockfile]}, a Gemfile for a script or tooling, not the running app.", evidence: [] }
+          return { verdict: "Unlikely", why: :tooling, reason: "Only in #{a[:lockfile]}, a Gemfile for a script or tooling, not the running app.", evidence: [] }
         end
 
         if a[:direct]
@@ -186,7 +186,7 @@ module ExposureAudit
         if runtime_roots.any?
           { verdict: "Likely", reason: "Ships inside #{list(runtime_roots)}, which the app uses; the app does not load it directly.", evidence: [] }
         elsif roots.any?
-          { verdict: "Unlikely", reason: "Only pulled in by development/test gems: #{list(roots)}.", evidence: [] }
+          { verdict: "Unlikely", why: :environment, reason: "Only pulled in by development/test gems: #{list(roots)}.", evidence: [] }
         else
           { verdict: "Likely", reason: "A runtime dependency#{via(a)}.", evidence: [] }
         end
@@ -195,12 +195,12 @@ module ExposureAudit
       def npm(a)
         name = a[:package]
         dir = File.dirname(a[:lockfile])
-        return { verdict: "Unlikely", reason: "Only a development dependency (build, test or lint tooling)#{via(a)}.", evidence: [] } if a[:dev] == true
+        return { verdict: "Unlikely", why: :environment, reason: "Only a development dependency (build, test or lint tooling)#{via(a)}.", evidence: [] } if a[:dev] == true
         if dir =~ TOOLING_DIR
-          return { verdict: "Unlikely", reason: "Only used by the script or tooling in #{dir}, which is not part of the running app.", evidence: [] }
+          return { verdict: "Unlikely", why: :tooling, reason: "Only used by the script or tooling in #{dir}, which is not part of the running app.", evidence: [] }
         end
         if a[:direct] && name =~ BUILD_TOOL
-          return { verdict: "Unlikely", reason: "#{name} is a build, lint or test tool: it runs when assets are built and does not ship.", evidence: [] }
+          return { verdict: "Unlikely", why: :environment, reason: "#{name} is a build, lint or test tool: it runs when assets are built and does not ship.", evidence: [] }
         end
 
         if a[:direct]
@@ -211,7 +211,7 @@ module ExposureAudit
         end
         roots = roots_of(a[:lockfile], name)
         if roots.any? && roots.all? { |r| r =~ BUILD_TOOL }
-          { verdict: "Unlikely", reason: "Only build, lint or test tools pull it in (#{list(roots)}): it runs when assets are built and does not ship.", evidence: [] }
+          { verdict: "Unlikely", why: :environment, reason: "Only build, lint or test tools pull it in (#{list(roots)}): it runs when assets are built and does not ship.", evidence: [] }
         elsif roots.any?
           shipped = roots.reject { |r| r =~ BUILD_TOOL }
           { verdict: "Likely", reason: "Ships inside #{list(shipped)}#{a[:dev].nil? ? '' : ' (a production dependency)'}.", evidence: [] }
@@ -223,9 +223,9 @@ module ExposureAudit
       def python(a)
         mod = a[:package].downcase.tr("-", "_")
         hits = @source.grep("^\\s*(import|from)\\s+#{Regexp.escape(mod)}(\\.|\\s|$)", dirs: [File.dirname(a[:lockfile])], globs: ["*.py"], limit: 5)
-        return { verdict: "Unlikely", reason: "Only in a development/test requirements file.", evidence: [] } if a[:dev] == true
+        return { verdict: "Unlikely", why: :environment, reason: "Only in a development/test requirements file.", evidence: [] } if a[:dev] == true
         if File.dirname(a[:lockfile]) =~ TOOLING_DIR
-          return { verdict: "Unlikely", reason: "Only used by the script or tooling in #{File.dirname(a[:lockfile])}, which is not part of the running app.", evidence: [] }
+          return { verdict: "Unlikely", why: :tooling, reason: "Only used by the script or tooling in #{File.dirname(a[:lockfile])}, which is not part of the running app.", evidence: [] }
         end
         return { verdict: "Yes", reason: "Imported by the project's Python code.", evidence: hits } unless hits.empty?
 
@@ -239,7 +239,7 @@ module ExposureAudit
         what = "#{a[:package]} #{a[:version]}"
         loaded, unused, refs = split_by_use(files)
         if refs.empty?
-          { verdict: "Unlikely", reason: "A copy of #{what} sits in the project (#{files.first(2).join(', ')}), but no layout, view, asset list or script refers to it, so no page appears to load it. Delete it if it is unused.", evidence: [] }
+          { verdict: "Unlikely", why: :unused, reason: "A copy of #{what} sits in the project (#{files.first(2).join(', ')}), but no layout, view, asset list or script refers to it, so no page appears to load it. Delete it if it is unused.", evidence: [] }
         elsif server_side?(loaded, refs)
           { verdict: "Likely", reason: "A copy of #{what} (#{loaded.first(2).join(', ')}) is used by #{ref_list(refs)}, outside the folders the web app serves, so it appears to run on the server (a script or tool) rather than in users' browsers.#{unused_note(unused)}", evidence: refs }
         else
@@ -332,7 +332,7 @@ module ExposureAudit
       # Asset-gem libraries reach pages through Sprockets/Propshaft: `//= require jquery3`, `*= require bootstrap`,
       # `@import "bootstrap"`, or javascript_include_tag / stylesheet_link_tag.
       def asset_gem(a)
-        return { verdict: "Unlikely", reason: "Ships inside #{Array(a[:parents]).first}, which is only in the development/test groups.", evidence: [] } if a[:dev] == true
+        return { verdict: "Unlikely", why: :environment, reason: "Ships inside #{Array(a[:parents]).first}, which is only in the development/test groups.", evidence: [] } if a[:dev] == true
 
         names = [a[:package].sub(%r{\A@[^/]+/}, ""), Array(a[:parents]).first.to_s.sub(/-(rails|sass|source)\z/, "")].uniq.reject(&:empty?)
         alt = names.map { |n| Regexp.escape(n) }.join("|")

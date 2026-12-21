@@ -9,8 +9,9 @@ module ExposureAudit
   class Config
     FILE_NAME = ".exposure_audit.yml"
 
-    SCANS = %w[gems npm python vendored_gems vendored_js bundled_js assets github_actions runtimes services bundler_audit
-               npm_audit exploits exposure brakeman].freeze
+    SCANS = %w[gems npm python vendored_gems vendored_js bundled_js assets github_actions runtimes services gem_diff
+               bundler_audit npm_audit exploits exposure brakeman].freeze
+    GEM_DIFF_RISKS = %w[none low medium high].freeze
     FORMATS = %w[html md json sarif cyclonedx vex].freeze
     SEVERITIES = %w[none low moderate high critical].freeze
 
@@ -33,12 +34,20 @@ module ExposureAudit
         services: true        # database, cache, search and web server images (postgres, mysql, redis, nginx, ...)
                               # and base OS images (debian, ubuntu, alpine) in Dockerfiles and compose files:
                               # end-of-life dates, and NVD CVEs when the exact version is pinned
+        gem_diff: true        # gems added or updated in Gemfile.lock since gem_diff.base: downloads the old and new
+                              # .gem from rubygems.org (read as data, never run) and flags risky changes
         bundler_audit: true   # `bundle-audit check --update` on every Gemfile.lock (bundled with this gem)
         npm_audit: true       # `npm audit --package-lock-only` on every package-lock.json (needs npm on PATH)
         exploits: true        # marks CVEs attackers are using (CISA KEV catalog) and the chance of
                               # exploitation in the next 30 days (FIRST EPSS); sends only CVE ids
         exposure: true        # works out whether the app really uses each vulnerable package
         brakeman: true        # Brakeman static analysis of the app's own code (bundled with this gem)
+
+      gem_diff:
+        base:                 # git ref to compare Gemfile.lock with (--base); empty = HEAD when the working tree
+                              # is scanned, nothing when --ref is
+        fail_on: high         # exit 1 when a gem update is this risky: none | low | medium | high
+        max_gems: 50          # review at most this many changed gems per run
 
       bundler_audit:
         update: true          # refresh the ruby-advisory-db before checking (`--update`)
@@ -96,6 +105,7 @@ module ExposureAudit
     DEFAULTS = {
       "scans" => SCANS.map { |s| [s, true] }.to_h,
       "bundler_audit" => { "update" => true, "ignore" => [] },
+      "gem_diff" => { "base" => nil, "fail_on" => "high", "max_gems" => 50 },
       "npm_audit" => { "omit_dev" => false, "timeout_minutes" => 5 },
       "brakeman" => { "timeout_minutes" => 60, "json_file" => nil, "extra_args" => [] },
       "runtimes" => { "ruby" => nil, "node" => nil },
@@ -178,6 +188,9 @@ module ExposureAudit
         unknown = @data["scans"].keys - SCANS
         raise Error, "unknown scan(s) in config: #{unknown.join(', ')} (known: #{SCANS.join(', ')})" if unknown.any?
         raise Error, "fail_on must be one of #{SEVERITIES.join(', ')}" unless SEVERITIES.include?(fail_on)
+        unless GEM_DIFF_RISKS.include?(@data["gem_diff"]["fail_on"].to_s)
+          raise Error, "gem_diff.fail_on must be one of #{GEM_DIFF_RISKS.join(', ')}"
+        end
 
         bad = Array(@data.dig("report", "formats")).map(&:to_s) - FORMATS
         raise Error, "unknown report format(s): #{bad.join(', ')} (#{FORMATS.join(', ')})" if bad.any?

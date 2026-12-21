@@ -1,0 +1,68 @@
+# How exposure_audit works
+
+One run, `exposure_audit scan`, goes through these steps. `Scanner#run` (`lib/exposure_audit/scanner.rb`)
+calls them in order and returns a `Result`, which the reports are written from.
+
+```
+ 1 Source        project files, or a git ref read without a checkout
+       │
+ 2 Sources       lockfiles, copied JS, bundles, import maps, CDN tags, asset gems, workflows, pins, images
+       │
+ 3 Packages      name · version · ecosystem · where it came from · direct or transitive · dev or runtime
+       │
+ 4 Advisories    OSV.dev, NVD, bundler-audit, npm audit, Brakeman
+       │
+ 5 Findings      one per advisory, merged across scanners and ids (CVE, GHSA, RubySec, npm)
+       │
+ 6 Signals       malicious (OSV MAL-), known exploited (CISA KEV), EPSS
+       │
+ 7 Exposure      does the app use it? verdict + reason + evidence lines
+       │
+ 8 History       new since the last run, fixed since the last run, ignored
+       │
+ 9 Gem updates   gems changed since a base ref, each compared with its previous version
+       │
+10 Reports       Fix first · What was checked · HTML · Markdown · JSON · SARIF · CycloneDX SBOM · VEX
+```
+
+Every step reads files only. Nothing is installed, loaded or run from the project or from a downloaded gem.
+Lookups send package names, versions and advisory ids, never code (see Privacy in the [README](../README.md)).
+
+## The steps and their files
+
+| Step | File | What it does |
+|---|---|---|
+| 1 | `source.rb` | The project: files on disk, or `--ref` read with `git show` / `git ls-tree`. Lists files (skipping `node_modules` and the like), reads them as UTF-8 with LF line endings, and runs the searches the exposure check needs (`git grep`, or a Ruby walk outside git). |
+| 2–3 | `lockfiles.rb` | Finds and parses every lockfile: `Gemfile.lock` (with `CHECKSUMS`), Rails 2 `config.gem`, vendored Rails and gems, `package-lock.json` v1–v3, `yarn.lock`, `pnpm-lock.yaml`, `bun.lock`, Python lockfiles, GitHub Actions workflows. Each package records its parents (who pulls it in) and its checksum. |
+| 2–3 | `vendored_js.rb` | JavaScript libraries copied into the project, found by their version banner; libraries inside built bundles and source maps. |
+| 2–3 | `assets.rb` | What Rails asset pipelines load without a lockfile: import-map pins, CDN `<script>`/`<link>` tags, the library inside asset gems. |
+| 2–3 | `runtimes.rb` | Ruby and Node.js pins, and server and base OS images in Dockerfiles and compose files; end of life from endoflife.date, CVEs from NVD. |
+| 4 | `osv.rb` | One OSV.dev batch query for every package, then each advisory's details (cached for a day). |
+| 4 | `tools.rb` | Brakeman, bundler-audit and npm audit, run as separate processes, their output read as findings. |
+| 5 | `finding.rb` | A finding: ids, severity, CVSS, what it affects and where, fixed versions. `Scanner#merge` joins the same advisory found under different ids or by several scanners. |
+| 6 | `exploits.rb` | CISA KEV catalog and FIRST EPSS scores (cached for a day). OSV `MAL-` advisories are marked malicious in `Scanner#mark_malicious`. |
+| 7 | `exposure.rb` | The verdict for each finding: Really exposed, Probably exposed, Needs review, Installed only (with why: development/test/build environment, unused copy, tooling script). Looks for `require`/`import` lines, view and layout tags, and the code an advisory names. |
+| 8 | `history.rb` | `history.json` in the report folder: what was open last time, so the report can say what is new and what was fixed. Ignores from the config are applied right after, in `Scanner#run`. |
+| 9 | `gem_diff.rb` | For each gem added or updated since `--base` (default `HEAD`), downloads the old and new `.gem` from rubygems.org, reads them with RubyGems' tar reader, and compares metadata and files for risky changes. |
+| 10 | `remediation.rb` | **Fix first** (one action per vulnerable package, in priority order) and **What was checked** (every scan's status). |
+| 10 | `report.rb` | HTML (one self-contained page), Markdown, JSON, SARIF, `packages.csv`. |
+| 10 | `cyclonedx.rb` | CycloneDX 1.5 SBOM (components, hashes, dependency graph) and VEX (analysis state, justification, evidence). |
+| — | `cli.rb`, `config.rb`, `http.rb`, `schedule.rb`, `railtie.rb` | The command line, `.exposure_audit.yml`, HTTPS with retries and a cache, scheduled runs, the Rails rake task. |
+
+## The order findings are listed in
+
+Ignored last; then malicious; then by verdict (Really exposed first); then known exploited; then new since the
+last run; then severity. **Fix first** groups the same order by package and leaves out packages only installed
+for development, test or build.
+
+## Adding a scan
+
+1. Add its name to `Config::SCANS` and a commented line to `Config::TEMPLATE` (the README's configuration block
+   is a copy of that template).
+2. Produce packages (into `manifests`) or findings in `Scanner#run`, guarded by `@config.scan?(:name)`, and set
+   `scans["name"]` to a short result (`"3 library versions"`, `"none found"`, or `"failed"`). That string is what
+   **What was checked** shows; `"failed"` or `"not run"` makes it a gap with a warning banner.
+3. Write the network calls through `Http` (retries, cache, the user agent) and add a row to the Privacy table.
+4. Add a test file under `test/` that needs no network: stub `Http.get_json` as `test/signals_test.rb` does.
+5. Keep it working on Ruby 2.3: no `then`, `filter_map`, `sum`, `delete_prefix`, `match?` or `to_h` with a block
+   (see [CONTRIBUTING.md](../CONTRIBUTING.md)).
