@@ -13,7 +13,8 @@ module ExposureAudit
   module Remediation
     module_function
 
-    # Package scans have no line of their own in Result#scans: they are the lockfiles OSV.dev was asked about.
+    # Package scans have no line of their own in Result#scans: they are the lockfiles OSV.dev was asked about
+    # (except github_actions, which is compared with a list fetched on its own).
     PACKAGE_KINDS = {
       "gems" => %i[gemfile_lock rails2_environment vendored_rails unpacked_gem],
       "vendored_gems" => %i[gemspec],
@@ -72,7 +73,8 @@ module ExposureAudit
           elsif PACKAGE_KINDS.key?(name)
             n = PACKAGE_KINDS[name].inject(0) { |sum, k| sum + kinds[k] }
             if n.zero? then [:none, "none in the project"]
-            elsif osv =~ /fail/ then [:failed, "#{n} found, but the OSV.dev lookup failed"]
+            elsif value.to_s =~ /fail/ then [:failed, "#{n} found, but #{value}"]
+            elsif osv =~ /fail/ && name != "github_actions" then [:failed, "#{n} found, but the OSV.dev lookup failed"]
             else [:ran, "#{n} #{n == 1 ? 'file' : 'files'} checked"]
             end
           elsif value.nil?

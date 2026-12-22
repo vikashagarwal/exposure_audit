@@ -8,7 +8,8 @@ module ExposureAudit
     VULN_URL = "https://api.osv.dev/v1/vulns/"
     BATCH_SIZE = 500
     # The ecosystems this gem sends to OSV.dev; packages listed under any other are never sent.
-    ECOSYSTEMS = ["RubyGems", "npm", "PyPI", "GitHub Actions"].freeze
+    # (GitHub Actions are compared on this machine: see GithubActions.)
+    ECOSYSTEMS = %w[RubyGems npm PyPI].freeze
     # Requests to OSV.dev at the same time.
     THREADS = 4
 
@@ -77,8 +78,9 @@ module ExposureAudit
       label = vuln.dig("database_specific", "severity").to_s.upcase
       label = "MODERATE" if label == "MEDIUM"
       v3 = Array(vuln["severity"]).find { |s| s["type"].to_s.start_with?("CVSS_V3") }
-      vector = v3 && v3["score"]
-      score = Cvss.score(vector)
+      v4 = Array(vuln["severity"]).find { |s| s["type"] == "CVSS_V4" }
+      vector = (v3 || v4 || {})["score"]
+      score = v3 ? Cvss.score(vector) : Cvss4.score(vector)
       # GitHub's own rating can sit below the CVSS score's (7.2 rated "moderate"): report the higher one.
       rated = Cvss.rating(score)
       label = rated if rated && rated != "NONE" && (label.empty? || SEVERITY_ORDER.fetch(rated, 4) < SEVERITY_ORDER.fetch(label, 4))
@@ -88,9 +90,14 @@ module ExposureAudit
 
     # Versions that fix this package, lowest first; only those above the installed version.
     def fixed_versions(vuln, pkg)
-      fixes = Array(vuln["affected"]).select do |a|
-        a.dig("package", "name").to_s.downcase == pkg.name.to_s.downcase && a.dig("package", "ecosystem") == pkg.ecosystem
-      end.flat_map { |a| Array(a["ranges"]).flat_map { |r| Array(r["events"]).map { |e| e["fixed"] } } }.compact.uniq
+      entries = if pkg.ecosystem == GithubActions::ECOSYSTEM
+                  GithubActions.entries(vuln, pkg)
+                else
+                  Array(vuln["affected"]).select do |a|
+                    a.dig("package", "name").to_s.downcase == pkg.name.to_s.downcase && a.dig("package", "ecosystem") == pkg.ecosystem
+                  end
+                end
+      fixes = entries.flat_map { |a| Array(a["ranges"]).flat_map { |r| Array(r["events"]).map { |e| e["fixed"] } } }.compact.uniq
       mine = Version.parse(pkg.version)
       fixes.select { |f| (v = Version.parse(f)) && (mine.nil? || v > mine) }.sort_by { |f| Version.parse(f) }
     end

@@ -8,11 +8,12 @@ Gem::Specification.new do |s|
   s.summary     = "Lists the vulnerabilities a Rails app is really exposed to, says what to fix first, and reviews new and updated gems before install"
   s.description = <<~DESC
     Finds every open vulnerability a Rails app is exposed to and says whether the app really uses the
-    vulnerable part or only has it installed. Reads every lockfile in the project (Gemfile.lock,
-    package-lock.json, yarn.lock, pnpm-lock.yaml, bun.lock, requirements*.txt, poetry.lock, Pipfile.lock,
-    uv.lock) and what Rails asset pipelines load without one (import maps, CDN tags, asset gems, JavaScript
-    libraries copied into the project or compiled into bundles), plus GitHub Actions, the pinned Ruby and
-    Node.js versions, and the database, cache, web server and base OS images in Dockerfiles and compose files.
+    vulnerable part (in its Ruby, JavaScript or Python code) or only has it installed. Reads every lockfile in
+    the project (Gemfile.lock, package-lock.json, yarn.lock, pnpm-lock.yaml, bun.lock, requirements*.txt,
+    poetry.lock, Pipfile.lock, uv.lock) and what Rails asset pipelines load without one (import maps, CDN tags, asset gems, JavaScript
+    libraries copied into the project or compiled into bundles), plus the GitHub Actions in its workflows (by
+    version tag, or by commit with the version in a comment), the pinned Ruby and Node.js versions, and the
+    database, cache, web server and base OS images in Dockerfiles and compose files.
     Checks them against OSV.dev, NVD and endoflife.date, runs bundler-audit, npm audit and Brakeman, and marks
     what attackers already exploit (CISA KEV, EPSS) and malicious packages. Before a gem update is installed,
     compares the new version with the one before and flags risky changes: a native extension or RubyGems plugin

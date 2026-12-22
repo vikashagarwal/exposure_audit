@@ -112,6 +112,21 @@ class GemNamesTest < Minitest::Test
     assert_equal %w[none unknown], out.sort_by(&:name).reverse.map(&:risk)
   end
 
+  def test_the_hint_names_the_allow_setting_only_for_name_signals
+    flagged = added("made-up", signals: [GN.missing("made-up", [], [])])
+    yanked = added("solid-one", signals: [GN.signal("high", :yanked, "yanked")])
+    assert_match(/gem_diff\.allow in \.exposure_audit\.yml/, GN.hint([yanked, flagged]))
+    assert_nil GN.hint([yanked, added("fine")]), "allow does not silence a yanked version"
+  end
+
+  # What the README promises: allowed and missing = "could not be reviewed", and the run does not fail.
+  def test_an_allowed_gem_missing_from_rubygems_does_not_fail_the_run
+    c = review([added("acme-internal")], {}, allow: %w[acme-internal]).first
+    assert_equal "unknown", c.risk
+    assert_match(/not on rubygems\.org/, c.error)
+    assert_operator GD::RISK_ORDER.fetch(c.risk, 3), :>, GD::RISK_ORDER["high"]
+  end
+
   def test_an_update_gets_no_name_checks
     gems = { "nokogirl-1.0.0" => gem_file("nokogirl"), "nokogirl-1.1.0" => gem_file("nokogirl", "1.1.0") }
     assert_empty review([added("nokogirl", "1.1.0", from: "1.0.0")], gems, downloads: { "nokogirl" => 3 }).first.signals

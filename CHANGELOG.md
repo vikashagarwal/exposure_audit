@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.6.0 (2026-12-22)
+
+Why 0.6.0: it corrects answers that were wrong, so a scan can list findings that 0.5.0 missed, and a run with `fail_on` can fail on them. Nothing is removed; 0.5 configs, options and reports still work. To accept a finding, add its id under `ignore` in `.exposure_audit.yml`; to leave workflows out, set `scans.github_actions: false`. About as fast: on two large Rails apps, 47 s and 36 s with the day's answers cached (0.5.0: 44 s and 36 s).
+
+Fixed:
+
+- **Vulnerable GitHub Actions were reported as clean.** OSV.dev's lookup by version answers nothing for an advisory that gives only version ranges, which is most of them (such as CVE-2025-30066 in `tj-actions/changed-files`), and its names are case-sensitive. OSV.dev's whole list for GitHub Actions (about 125 KB, cached for a day) is now downloaded and the ranges are compared on your machine. The names of your actions are no longer sent to OSV.dev. If the list cannot be fetched, "What was checked" says the scan did not run.
+- **Actions pinned to a commit were skipped without a word.** The version in the comment beside the commit (`@<commit> # v1.2.3`) is now checked. Actions with no exact version (a commit without one, or a moving tag such as `v4`) are counted in a note and listed under Sources read.
+- **Python packages imported under another name** (`import yaml` for pyyaml, `from PIL import Image` for pillow, `from bs4 import ...` for beautifulsoup4) were "not imported directly". The import name now comes from a built-in list, or from `.venv`, `venv` or `env` in the project. `import os, yaml` and `from google.cloud import storage` are recognised too.
+- **Python verdicts were lowered by a search of JavaScript files.** The function an advisory names is now looked for in the `.py` files that import the package, including under an alias (`import yaml as y`). Python's own names (`str.format`) no longer lower a verdict.
+- **Advisories with only a CVSS 4.0 score** had no score, and showed as UNRATED when they had no rating either. They now get the CVSS 4.0 score and its severity.
+
+Added:
+
+- When a new gem is flagged for its name or downloads, the summary and the reports say how to accept it once checked (`gem_diff.allow` in `.exposure_audit.yml`).
+- README: an example of `gem_diff.allow`, and what it does for a gem that is not on rubygems.org; a table of how each way of writing a GitHub Action is checked.
+
+Changed:
+
+- In the report, the Sources read column "Not pinned (not checked)" is now "Not checked (no exact version)".
+
 ## 0.5.0 (2026-12-22)
 
 Why 0.5.0: the gem update review also checks the *names* of new gems, and a made-up or lookalike name makes a run fail. Nothing is removed; 0.4 configs, options and reports still work. To turn the name checks off for a gem, add it to `gem_diff.allow`; to only report, set `gem_diff.fail_on: none`. No slower: with an empty cache, on a busy machine, reviewing 13 changed gems took 14 s (0.4.0: 15 s) and 135 changed gems 33 s (0.4.0: 39 s), with the same findings.

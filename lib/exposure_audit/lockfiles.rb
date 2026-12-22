@@ -479,29 +479,34 @@ module ExposureAudit
       Manifest.new(path: path, kind: :uv, packages: list, unpinned: [], error: nil)
     end
 
+    # Beside a SHA-pinned action whose version is not written down.
+    NO_VERSION = "(commit, no version comment)"
+
     # GitHub Actions workflows and composite actions: every `uses: owner/repo@ref`. An exact version tag
-    # (v4.1.7) is checked against OSV.dev's "GitHub Actions" advisories; a moving tag (v4, main) is listed
-    # as not pinned; a commit SHA cannot be matched to a version and is left out. Local (./) and docker://
-    # steps are skipped.
+    # (v4.1.7) is checked against OSV.dev's "GitHub Actions" advisories, and so is a commit SHA with its version
+    # in the comment beside it (`@<sha> # v4.1.7`, as Dependabot and Renovate write it). A moving tag (v4, main)
+    # and a SHA with no version are listed as not checked. Local (./) and docker:// steps are skipped.
     def parse_github_actions(text, path, _source)
       packages = []
       unpinned = []
-      text.scan(/^\s*-?\s*uses:\s*["']?([^\s"'#]+)/).flatten.uniq.each do |ref|
+      text.scan(/^\s*-?\s*uses:\s*["']?([^\s"'#]+)["']?(?:[ \t]+#([^\n]*))?/).uniq.each do |ref, comment|
         next if ref.start_with?("./", "docker://")
 
         action, version = ref.split("@", 2)
         next unless version && action =~ %r{\A[\w.-]+/[\w.-]+}
 
         name = action.split("/").first(2).join("/")
-        if version =~ /\A[0-9a-f]{40}\z/
-          next
-        elsif version =~ /\Av?(\d+\.\d+\.\d+)\z/
-          packages << Package.new(name: name, version: Regexp.last_match(1), ecosystem: "GitHub Actions", lockfile: path,
+        sha = version =~ /\A(\h{40}|\h{64})\z/
+        exact = sha ? comment.to_s[/(?<![\w.])v?(\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?)/, 1] : version[/\Av?(\d+\.\d+\.\d+)\z/, 1]
+        if exact
+          packages << Package.new(name: name, version: exact, ecosystem: "GitHub Actions", lockfile: path,
                                   direct: true, dev: nil, parents: [], origin: :github_action, note: ref)
         else
-          unpinned << ref
+          unpinned << (sha ? "#{action}@#{version[0, 12]} #{NO_VERSION}" : ref)
         end
       end
+      # One package per action and version; its note keeps every path used (owner/repo/init, owner/repo/analyze).
+      packages.group_by(&:key).each_value { |same| same.each { |p| p.note = same.map(&:note).uniq.join(", ") } if same.size > 1 }
       Manifest.new(path: path, kind: :github_actions, packages: dedupe(packages), unpinned: unpinned, error: nil)
     end
 

@@ -206,6 +206,8 @@ module ExposureAudit
           md << "| #{g.risk == 'high' ? '**HIGH**' : g.risk} | #{md_cell(g.name)} | #{g.from_text} | #{g.to || '—'} | #{g.published || '—'} | #{md_cell(what)} |\n"
         end
         md << "\n"
+        name_hint = GemNames.hint(gem_changes)
+        md << "#{name_hint}\n\n" if name_hint
       end
       unless plan.empty?
         md << "## Fix first\n\nOne row per vulnerable package, in the order to fix them. Severity, exploit activity and exposure are separate signals. Packages that are only installed for development, test or build are left out.\n\n"
@@ -491,7 +493,7 @@ module ExposureAudit
 
       <% unless gem_changes.empty? -%>
       <h2 id="gem-updates">Gem updates to review <span class="count">(<%= gem_changes.size %>)</span></h2>
-      <p class="muted">Gems added or updated in the lockfile (or just added to the Gemfile) since <%= h(@config.dig_s("gem_diff", "base") || "HEAD") %>, each compared with the version before; a new gem's name, age and downloads are checked too. The .gem files are downloaded from rubygems.org and read as data; nothing is installed or run. A high risk is not proof of malware: read the diff before installing.</p>
+      <p class="muted">Gems added or updated in the lockfile (or just added to the Gemfile) since <%= h(@config.dig_s("gem_diff", "base") || "HEAD") %>, each compared with the version before; a new gem's name, age and downloads are checked too. The .gem files are downloaded from rubygems.org and read as data; nothing is installed or run. A high risk is not proof of malware: read the diff before installing.<% if (name_hint = GemNames.hint(gem_changes)) %> <%= h name_hint %><% end %></p>
       <div class="scroll-x"><table class="plan"><tr><th>Risk</th><th>Gem</th><th>From → to</th><th>Published</th><th>What changed</th></tr>
       <% gem_changes.each do |g| -%>
         <tr><td><strong style="color:<%= RISK_COLOR.fetch(g.risk.to_s, 'var(--review)') %>"><%= h g.risk.to_s.upcase %></strong></td>
@@ -633,7 +635,7 @@ module ExposureAudit
 
       <h2 id="sources">Sources read <span class="count">(<%= @r.manifests.size %>)</span></h2>
       <% if @r.manifests.empty? -%><div class="empty muted">No lockfiles or other package sources found.</div><% else -%>
-      <table><tr><th>File</th><th>Kind</th><th>Packages</th><th>Not pinned (not checked)</th></tr>
+      <table><tr><th>File</th><th>Kind</th><th>Packages</th><th>Not checked (no exact version)</th></tr>
       <% @r.manifests.each do |m| -%>
         <tr><td class="mono"><%= h m.path %></td><td><%= h m.kind %></td><td><%= Array(m.packages).size %></td><td class="mono muted"><%= h Array(m.unpinned).first(8).join(", ") %><%= Array(m.unpinned).size > 8 ? " and #{Array(m.unpinned).size - 8} more" : "" %></td></tr>
       <% end -%>

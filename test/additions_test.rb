@@ -198,8 +198,7 @@ class AdditionsTest < Minitest::Test
     assert_equal [["EndBug/add-and-commit", "9.1.4"], ["actions/setup-node", "4.0.2"], ["github/codeql-action", "3.25.1"]],
                  m.packages.map { |p| [p.name, p.version] }.sort
     assert_equal "GitHub Actions", m.packages.first.ecosystem
-    assert_equal ["actions/checkout@v4"], m.unpinned
-    assert_includes ExposureAudit::Osv::ECOSYSTEMS, "GitHub Actions"
+    assert_equal ["actions/checkout@v4", "tj-actions/changed-files@0123456789ab (commit, no version comment)"], m.unpinned
   end
 
   # ---------------------------------------------------------------- report and verdicts

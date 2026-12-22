@@ -87,6 +87,7 @@ module ExposureAudit
           scans["osv"] = "failed"
         end
       end
+      github_actions(packages, manifests, scans, notes, findings)
 
       copied = %i[vendored_js bundled_js]
       if @config.scan?(:vendored_js) || @config.scan?(:bundled_js)
@@ -213,7 +214,7 @@ module ExposureAudit
       @log.call("Gem updates: reviewing #{changes.size} changed gems since #{base}")
       changes = GemDiff.review(changes, log: @log, known: known, allow: Array(opts["allow"]), mirrors: Array(opts["mirrors"]),
                                         min_downloads: opts["min_downloads"])
-      changes.select(&:error).each { |c| notes << "gem_diff: #{c.name} #{c.to} could not be reviewed: #{c.error}" }
+      changes.select(&:error).each { |c| notes << "gem_diff: #{[c.name, c.to].compact.join(" ")} could not be reviewed: #{c.error}" }
       scans["gem_diff"] = "#{changes.size} changed gems since #{base}, #{changes.count { |c| c.risk == 'high' }} high risk#{skipped}"
       changes
     rescue Error => e
@@ -232,6 +233,27 @@ module ExposureAudit
         when :github_actions then @config.scan?(:github_actions)
         else true
         end
+      end
+
+      # Workflow actions, compared with OSV.dev's list on this machine; and a line on those with no version to compare.
+      def github_actions(packages, manifests, scans, notes, findings)
+        actions = packages.select { |p| p.ecosystem == GithubActions::ECOSYSTEM }
+        unless actions.empty?
+          begin
+            findings.concat(GithubActions.scan(actions, log: @log))
+            scans["github_actions"] = "#{actions.uniq(&:key).size} action versions"
+          rescue Error => e
+            notes << "GitHub Actions advisories failed: #{e.message}"
+            scans["github_actions"] = "the advisory lookup failed"
+          end
+        end
+
+        skipped = manifests.select { |m| m.kind == :github_actions }.flat_map { |m| Array(m.unpinned) }.uniq
+        shas, tags = skipped.partition { |u| u.end_with?(Lockfiles::NO_VERSION) }
+        parts = []
+        parts << "#{shas.size} pinned to a commit (write `# v1.2.3` after it)" if shas.any?
+        parts << "#{tags.size} on a moving tag or branch (v4, main)" if tags.any?
+        notes << "GitHub Actions with no exact version are not checked: #{parts.join(', ')}. The HTML report lists them under Sources read." if parts.any?
       end
 
       def tool(name, scans, notes, findings)

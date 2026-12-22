@@ -10,7 +10,15 @@ module ExposureAudit
     ESTABLISHED = 100_000 # downloads above which a similar name is taken as a gem in its own right
     YOUNG = 30 * 86_400
 
+    IDS = %i[missing lookalike few_downloads].freeze # the signals gem_diff.allow turns off
+    HINT = "Checked a new gem and it is the right one? Add its name to gem_diff.allow in .exposure_audit.yml."
+
     module_function
+
+    # HINT when one of these gem changes was flagged for its name, else nil.
+    def hint(changes)
+      HINT if changes.any? { |c| Array(c.signals).any? { |s| IDS.include?(s[:id]) } }
+    end
 
     def popular
       @popular ||= File.read(LIST, encoding: "UTF-8").split(/\r?\n/).reject { |l| l.empty? || l.start_with?("#") }.freeze

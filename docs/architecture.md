@@ -37,11 +37,14 @@ Lookups send package names, versions and advisory ids, never code (see Privacy i
 | 2–3 | `vendored_js.rb` | JavaScript libraries copied into the project, found by their version banner; libraries inside built bundles and source maps. |
 | 2–3 | `assets.rb` | What Rails asset pipelines load without a lockfile: import-map pins, CDN `<script>`/`<link>` tags, the library inside asset gems. |
 | 2–3 | `runtimes.rb` | Ruby and Node.js pins, and server and base OS images in Dockerfiles and compose files; end of life from endoflife.date, CVEs from NVD. |
-| 4 | `osv.rb` | One OSV.dev batch query for every package, then each advisory's details (cached for a day). |
+| 4 | `osv.rb` | One OSV.dev batch query for every gem, npm and PyPI package, then each advisory's details (cached for a day). |
+| 4 | `github_actions.rb` | GitHub Actions: OSV.dev's whole advisory list for them (one zip, cached for a day), with the version ranges compared here, because OSV.dev's query by version does not answer for most of them. |
 | 4 | `tools.rb` | Brakeman, bundler-audit and npm audit, run as separate processes, their output read as findings. |
+| 5 | `cvss.rb`, `cvss4.rb` | The score from a CVSS 3.x or 4.0 vector, for advisories that give no rating or one below their score. |
 | 5 | `finding.rb` | A finding: ids, severity, CVSS, what it affects and where, fixed versions. `Scanner#merge` joins the same advisory found under different ids or by several scanners. |
 | 6 | `exploits.rb` | CISA KEV catalog and FIRST EPSS scores (cached for a day). OSV `MAL-` advisories are marked malicious in `Scanner#mark_malicious`. |
 | 7 | `exposure.rb` | The verdict for each finding: Really exposed, Probably exposed, Needs review, Installed only (with why: development/test/build environment, unused copy, tooling script). Looks for `require`/`import` lines, view and layout tags, and the code an advisory names. |
+| 7 | `python_modules.rb` | The names Python code imports a PyPI package by (`yaml` for pyyaml). |
 | 8 | `history.rb` | `history.json` in the report folder: what was open last time, so the report can say what is new and what was fixed. Ignores from the config are applied right after, in `Scanner#run`. |
 | 9 | `gem_diff.rb` | For each gem added or updated since `--base` (default `HEAD`), downloads the old and new `.gem` from rubygems.org, reads them with RubyGems' tar reader, and compares metadata and files for risky changes. Also takes gems just added to the `Gemfile`; gems locked to another gem server are left out (`from_rubygems`). |
 | 9 | `gem_names.rb` | For gems new to the project: is the name on rubygems.org, is it almost a well-known gem's (`popular_gems.txt`, refreshed with `script/update_popular_gems.rb`) or one of the project's, and has anyone downloaded it. |

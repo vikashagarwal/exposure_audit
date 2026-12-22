@@ -26,7 +26,7 @@ Why it exists: [AI is making vulnerabilities arrive faster](https://www.linkedin
 
 ```
 $ exposure_audit
-exposure_audit 0.5.0 — /srv/shop (working tree on main (4f2c9a1d0be), with uncommitted changes)
+exposure_audit 0.6.0 — /srv/shop (working tree on main (4f2c9a1d0be), with uncommitted changes)
   1842 packages in 7 sources; scans: vendored_js, bundled_js, assets, osv, bundler_audit, npm_audit, runtimes, services, brakeman, gem_diff, exploits, exposure
   Open findings: 11 (critical 0, high 0, moderate 10, low 1)
   Really exposed: 3 · Probably exposed: 4 · Needs review: 2 · Installed only, safe: 2
@@ -44,7 +44,7 @@ exposure_audit 0.5.0 — /srv/shop (working tree on main (4f2c9a1d0be), with unc
 ```
 
 - [Quick start](#quick-start)
-- [New in 0.5.0](#new-in-050)
+- [New in 0.6.0](#new-in-060)
 - [Reviewing gem updates before you install them](#reviewing-gem-updates-before-you-install-them)
 - [What it checks](#what-it-checks)
 - [What it does not check](#what-it-does-not-check)
@@ -82,19 +82,21 @@ exposure_audit 0.5.0 — /srv/shop (working tree on main (4f2c9a1d0be), with unc
    - Each finding carries three separate signals: **severity** (how bad the bug is), **exploit activity** (CISA KEV,
      EPSS: are attackers using it) and **exposure** (does this app use the vulnerable part).
 
-## New in 0.5.0
+## New in 0.6.0
 
-- **Is that the gem you meant?** A gem that is new to the project is checked by name, downloads and age, before you
-  install it ([details](#new-gems-made-up-mistyped-and-lookalike-names)). It is flagged when:
-  - it is **not on rubygems.org**: a name an AI assistant made up, a typo, or a gem removed from there. Anyone can
-    register a free name;
-  - its name is **almost a well-known gem's** (`nokogirl` for `nokogiri`) and few people use it;
-  - it has **hardly any downloads**.
-- **Before `bundle lock` too**: gems added to the `Gemfile` and not locked yet are reviewed at their latest version.
-- **Private gem servers**: gems locked to another server are no longer looked up on rubygems.org. If yours mirrors
-  rubygems.org, list it in `gem_diff.mirrors`.
-- **Adding exposure_audit to a project** no longer makes the gem update review flag exposure_audit itself.
+This release fixes answers that were wrong, so **a scan can list findings that 0.5.0 missed**. Nothing to change in
+your setup.
 
+- **GitHub Actions**: most vulnerable actions were reported as clean, because OSV.dev's lookup by version does not
+  answer for them. Their version ranges are now compared on your machine, whatever the case of the action's name, and
+  the names of your actions are no longer sent anywhere.
+- **Actions pinned to a commit** were skipped without a word. The version in the comment beside the commit is now
+  used, and what cannot be checked is said ([details](#github-actions)).
+- **Python**: packages imported under another name (`import yaml` for pyyaml, `from PIL import Image` for pillow) are
+  recognised as used, and the function an advisory names is looked for in `.py` files, not only in JavaScript.
+- **Severity**: an advisory with only a CVSS 4.0 score gets that score and its severity instead of "UNRATED".
+
+0.5.0 added the name checks for new gems (made up, mistyped, lookalike, hardly any downloads), before `bundle lock` too.
 0.4.0 added the gem update review, Fix first, What was checked, clickable banners, and checksums, the dependency
 graph and evidence in the SBOM and VEX. 0.3.0 added known-exploited and EPSS flags, malicious packages, server and
 base OS images, SBOM and VEX output and the HTML report's filters and themes. Full list: [CHANGELOG.md](CHANGELOG.md).
@@ -112,7 +114,7 @@ Every source is found anywhere in the project, not only at the root. That includ
 | `vendored_gems` | gems copied under `vendor/` and gemspec dependencies pinned to one version | OSV.dev |
 | `vendored_js` | JavaScript libraries copied into the project (`public/`, `vendor/assets`, `app/assets`, `lib/`, ...), found by the version banner in the file: jQuery, jQuery UI, Bootstrap, Moment, Lodash, Underscore, DOMPurify, CKEditor 4, TinyMCE, Highcharts, DataTables, Select2, pdf.js, Quill, Popper, flatpickr, JSZip, Leaflet, highlight.js, jsPDF, jQuery File Upload and about 40 more, plus Prototype and script.aculo.us (the Rails 1–3.0 defaults) | OSV.dev, as the npm package; Prototype against NVD, which is the only place its advisories are listed |
 | `bundled_js` | libraries compiled into built bundles and concatenated files: the license banners kept inside any `.js` file (read whole, not just its first 20 KB), and the library sources inside source maps (`*.js.map`), so a stale build that ships an older version than its lockfile is caught | OSV.dev, as the npm package |
-| `github_actions` | `uses: owner/repo@v1.2.3` in `.github/workflows/*.yml` and `action.yml`. Moving tags (`@v4`) are listed as not pinned | OSV.dev (GitHub Actions advisories) |
+| `github_actions` | `uses: owner/repo@v1.2.3` and `uses: owner/repo@<commit> # v1.2.3` in `.github/workflows/*.yml` and `action.yml` ([details](#github-actions)) | OSV.dev's list of GitHub Actions advisories, compared on your machine |
 | `assets` | what a Rails asset pipeline loads without a lockfile: **import map pins** (`config/importmap.rb`, versions from the pin URL or the `# @1.2.3` comment), **CDN tags** (`<script src>`, `<link href>`, `javascript_include_tag` on jsDelivr, unpkg, cdnjs, code.jquery.com, Google Hosted Libraries, BootstrapCDN, esm.sh, jspm), and the **library inside asset gems** (`bootstrap`, `bootstrap-sass`, `jquery-rails`, `jquery-ui-rails`, `select2-rails`, `momentjs-rails`, ...) | OSV.dev, as the npm package |
 | `runtimes` | the Ruby and Node.js versions the project pins: `.ruby-version`, `.rvmrc`, `.nvmrc`, `.node-version`, `.tool-versions`, `Gemfile` `ruby`, `Gemfile.lock` `RUBY VERSION`, `package.json` `engines` and `volta`, Dockerfile `FROM ruby:`/`FROM node:`/`ARG RUBY_VERSION=`, compose images; Node.js LTS codenames (`lts/hydrogen`, `node:gallium-alpine`) and lines (`18.x`, `^16.13.0`) too | NVD (CVEs for that exact version) and endoflife.date (end of support, latest patch) |
 | `services` | the servers and base OS images the project runs in containers: `FROM` lines in Dockerfiles and `image:` lines in compose files. PostgreSQL (`postgres`, `postgis/postgis`), MySQL, MariaDB, Redis, Elasticsearch, MongoDB, Memcached, RabbitMQ and nginx, including their `bitnami/` images; Debian, Ubuntu and Alpine, also from the suffix of other images (`ruby:3.3-slim-bookworm`, `node:20-alpine3.19`). Reads `${VAR:-default}` tags; skips untagged and `latest` images | endoflife.date (end of support, latest patch). For an exact server version (`redis:7.2.4`), NVD CVEs too. OS images get end-of-life only: their CVEs are in their packages, which need an image scanner such as `trivy image` |
@@ -131,6 +133,19 @@ malicious-packages database, ids starting `MAL-`, for npm, PyPI and RubyGems). S
 reported as **critical** and **Really exposed**, even as a dev dependency, because installing the package
 already ran the attacker's code on every machine that installed it. Remove it, and treat those machines
 (developer laptops, CI, servers) as compromised: rotate the secrets they hold.
+
+### GitHub Actions
+
+| In the workflow | What happens |
+|---|---|
+| `actions/cache@v4.0.2` | checked as 4.0.2 |
+| `actions/cache@<commit> # v4.0.2` | checked as 4.0.2: the version in the comment, as Dependabot and Renovate write it. The comment is trusted; the commit itself is not looked up |
+| `actions/cache@<commit>`, or `# v4` beside it | not checked: write the full version in the comment |
+| `actions/cache@v4`, `@main` | not checked: the tag moves, so the workflow does not say which version runs |
+
+A note in the report counts the ones not checked, and the HTML report lists them under **Sources read**. A finding here is
+always "Needs review": actions run in CI, not in the app, but a bad one can leak the workflow's secrets. To accept
+one, add its id under `ignore` in [`.exposure_audit.yml`](#configuration-exposure_audityml).
 
 ## What it does not check
 
@@ -161,7 +176,7 @@ group :development do
 end
 ```
 
-To stay on one release line (new scans arrive in minor versions), pin it: `gem "exposure_audit", "~> 0.5.0"`.
+To stay on one release line (new scans arrive in minor versions), pin it: `gem "exposure_audit", "~> 0.6.0"`.
 
 Or on its own, without touching the app:
 
@@ -247,7 +262,7 @@ finding gets one of four verdicts, with the reason and the lines of code behind 
 
 | Verdict | Meaning | How it is decided |
 |---|---|---|
-| **Really exposed** | The app's own code uses the vulnerable package, or the part the advisory names, and it ships | a `require` of the gem, or a gem Rails loads at boot with `Bundler.require`; an `import`/`require` in the app's JavaScript; an import-map pin the app imports; a CDN tag in a view or layout; an asset gem's library pulled in by `//= require` or `@import`. When the advisory names the vulnerable function or option (`_.flatten`, `jQuery.extend`, `closeText`, `Foo::Bar`), that name is looked for in the app's code, and the matching lines are shown |
+| **Really exposed** | The app's own code uses the vulnerable package, or the part the advisory names, and it ships | a `require` of the gem, or a gem Rails loads at boot with `Bundler.require`; an `import`/`require` in the app's JavaScript; an `import` in the project's Python code, by the name Python uses (`yaml` for pyyaml); an import-map pin the app imports; a CDN tag in a view or layout; an asset gem's library pulled in by `//= require` or `@import`. When the advisory names the vulnerable function or option (`_.flatten`, `jQuery.extend`, `closeText`, `Foo::Bar`), that name is looked for in the app's code, and the matching lines are shown |
 | **Probably exposed** | It ships, but the app does not call it directly | a transitive dependency of something the app uses; a package declared but never imported; a copied library that a page loads, when the app does not use the part the advisory names |
 | **Needs review** | Cannot be told from the code | depends on configuration or how it is deployed; a server image in a Dockerfile or compose file (exposed only if production runs that image, not a managed service) |
 | **Installed only, safe** | It is installed, but the running app never loads it | only in the Gemfile's `development`/`test` groups or `devDependencies`; only pulled in by build, lint or test tools (webpack, eslint, babel, jest, rimraf, ...); only in a maintenance or CI script folder (`script/`, `bin/`, `.github/`, ...); a copied library that no layout, view, asset list or script refers to (the report suggests deleting it) |
@@ -260,6 +275,8 @@ Where the code is looked for:
 - **Comments don't count.** A line that is only a comment is never taken as the app calling the code.
 - **Common words don't count** (`public_send`, `Authorization`) when the advisory also names the library's own
   code.
+- **Python names count only in files that import the package**, so `json.load` is not taken for `yaml.load`.
+  Python's own names (`str.format`) are left out.
 - **Namespaces must match exactly.** `Signet::OAuth2::Client` does not count as `OAuth2::Client`.
 
 The verdict is a static reading of the code. It points you at what to look at first; it does not replace
@@ -311,8 +328,20 @@ Add the gem to the `Gemfile` and run `exposure_audit` before `bundle install`: a
 reviewed at its latest version.
 
 "Well-known" is a list of the 2,000 most downloaded gem names that ships with exposure_audit, so no lookup is
-needed for it. The rules are fixed; no AI is involved. A name you have checked goes in `gem_diff.allow`, which
-silences the name and download checks for it (its code is still reviewed).
+needed for it. The rules are fixed; no AI is involved.
+
+**Checked the gem, and it is the right one?** A flagged name can fail the run (exit status 1). Add the gem to
+`gem_diff.allow` and it is no longer flagged for its name or downloads:
+
+```yaml
+# .exposure_audit.yml
+gem_diff:
+  allow: ["my-checked-gem"]
+```
+
+Its code is still reviewed, so it can still be high risk for what it contains, or for a version that was yanked. An
+allowed gem that is not on rubygems.org has no code to read there: it is listed as "could not be reviewed" instead
+of high risk, and does not fail the run.
 
 Gems locked to a server other than rubygems.org are not looked up there: the report says how many were left out,
 and from which server. If the server is a mirror of rubygems.org, add its host to `gem_diff.mirrors`.
@@ -391,15 +420,16 @@ keeps the default shown.
 # Turn any scan off with false.
 scans:
   gems: true            # Gemfile.lock (every one in the project) against OSV.dev (GitHub + RubySec advisories)
-  npm: true             # package-lock.json, npm-shrinkwrap.json, yarn.lock, pnpm-lock.yaml
-  python: true          # requirements*.txt (pinned lines), poetry.lock, Pipfile.lock
+  npm: true             # package-lock.json, npm-shrinkwrap.json, yarn.lock, pnpm-lock.yaml, bun.lock
+  python: true          # requirements*.txt, poetry.lock, Pipfile.lock, uv.lock
   vendored_gems: true   # gems copied under vendor/ and gemspec dependencies pinned to one version
   vendored_js: true     # JavaScript libraries copied into the project (jQuery, Bootstrap, CKEditor, ...)
   bundled_js: true      # libraries inside built bundles and concatenated files (their license banners, read
                         # whole) and inside source maps (*.js.map): a few seconds on a large app
   assets: true          # Rails asset pipelines without a lockfile: import maps (config/importmap.rb),
                         # CDN <script>/<link> tags, and JS/CSS inside asset gems (jquery-rails, bootstrap, ...)
-  github_actions: true  # `uses: owner/repo@v1.2.3` in .github/workflows against OSV.dev's GitHub Actions advisories
+  github_actions: true  # `uses: owner/repo@v1.2.3` (or `@<commit> # v1.2.3`) in .github/workflows against OSV.dev's
+                        # GitHub Actions advisories
   runtimes: true        # pinned Ruby and Node.js versions against NVD, plus end-of-life dates
   services: true        # database, cache, search and web server images (postgres, mysql, redis, nginx, ...)
                         # and base OS images (debian, ubuntu, alpine) in Dockerfiles and compose files:
@@ -573,7 +603,8 @@ requests go out:
 
 | To | What is sent |
 |---|---|
-| `api.osv.dev` | package names, versions and ecosystems (GitHub Actions too: `owner/repo` and version); advisory ids |
+| `api.osv.dev` | package names, versions and ecosystems (RubyGems, npm, PyPI); advisory ids |
+| `osv-vulnerabilities.storage.googleapis.com` | nothing: OSV.dev's whole list of GitHub Actions advisories is downloaded (about 125 KB), only when the project has workflows with action versions |
 | `services.nvd.nist.gov` | the product and version (`ruby 3.2.3`, `node.js 20.20.2`, `redis 7.2.4`) |
 | `endoflife.date` | nothing but the product name (`ruby`, `nodejs`, `postgresql`, `debian`, ...) |
 | `www.cisa.gov` | nothing: the whole KEV catalog is downloaded (about 2 MB) |
@@ -583,8 +614,8 @@ requests go out:
 | `rubygems.org` (`gem_diff`) | the names and versions of the gems that changed since the base ref (for new gems, also names that are only in the `Gemfile` so far): their release history, download count, and their old and new `.gem` files are downloaded. Gems locked to another gem server are left out |
 | PyPI (`pip install --dry-run`) | the requirement names, to resolve unpinned Python requirements (turn off with `python.resolve: false`) |
 
-Answers are cached in `~/.cache/exposure_audit` (OSV details, end-of-life data, the KEV catalog and EPSS
-scores for a day; downloaded `.gem` files for good, as a published version never changes). Set
+Answers are cached in `~/.cache/exposure_audit` (OSV details, the GitHub Actions list, end-of-life data, the KEV catalog
+and EPSS scores for a day; downloaded `.gem` files for good, as a published version never changes). Set
 `NVD_API_KEY` to raise NVD's rate limit; it is sent only to NVD.
 
 ### No AI needed
@@ -613,8 +644,11 @@ treats a `.claude/` folder as tooling, like `scripts/` or `docs/`.
   only by the license banner the build kept, or through the source map next to it. A minified build with its
   comments and source maps removed is covered by the lockfile it was built from.
 - **Unpinned entries.** An unpinned Python requirement is resolved to what pip installs today, which can
-  differ from what an existing server has installed. A gemspec dependency with a range is listed under
-  "Not pinned" and not checked.
+  differ from what an existing server has installed. A gemspec dependency with a range, and a GitHub Action on a
+  moving tag, are listed under "Not checked (no exact version)".
+- **Python import names.** A package is found in the code by the name Python imports it under: from a built-in list
+  of common ones, from `.venv`, `venv` or `env` in the project, or else its own name. A package outside these that is
+  imported under another name shows as "not imported directly" (Needs review), never as safe.
 - **Runtime CVEs depend on NVD.** A runtime CVE only appears once NVD has analysed it (applicability data).
 - **Server images are read from the project's files.** A compose file may describe only local development
   while production runs a managed database or cache, so service findings are "Needs review". Images from a
@@ -669,3 +703,7 @@ exposure_audit's own code is MIT. It installs two tools as dependencies and runs
 Advisory data is fetched when you run a scan and is not shipped with the gem: OSV.dev, NVD, CISA KEV, FIRST EPSS,
 endoflife.date, ruby-advisory-db and the npm registry each have their own terms of use. The one list that ships with
 the gem is `popular_gems.txt`: the names of the 2,000 most downloaded gems, collected from bestgems.org.
+
+The CVSS 4.0 score table and method in `lib/exposure_audit/cvss4.rb` follow
+[FIRST's reference calculator](https://github.com/FIRSTdotorg/cvss-v4-calculator) (BSD-2-Clause, © FIRST.ORG, Red Hat
+and contributors); its license text is in that file.

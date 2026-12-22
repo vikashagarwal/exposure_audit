@@ -27,6 +27,13 @@ module ExposureAudit
                          doc docs e2e cypress playwright].map { |d| "**/#{d}/**" } +
                       %w[public/packs/** public/assets/** **/*.min.js **/*-min.js **/*.bundle.* **/*.chunk.* **/*.map]).freeze
 
+    # Names in a Python advisory that say nothing about the package: built-in types and the standard library
+    # (`str.format`, `os.path`), and file names (`setup.py`).
+    PYTHON_BUILTINS = %w[str bytes bytearray dict list tuple set int float object type self cls os sys re json io subprocess
+                         pickle socket ssl urllib http logging pathlib shutil tempfile zipfile tarfile xml html email
+                         hashlib hmac random string typing collections functools itertools asyncio threading].freeze
+    PYTHON_FILE_NAME = /\.(py|pyc|txt|cfg|toml|ini|json|ya?ml|html?|md|rst|sh|exe|dll|so|zip|tar|gz|com|org|io)\z/i.freeze
+
     def initialize(source, manifests)
       @source = source
       @manifests = manifests
@@ -58,10 +65,18 @@ module ExposureAudit
       # `public_send` or `Authorization` alone matches ordinary app code. When the advisory also names the
       # library's own code (`ImageProcessing::Vips`, `_.template`), only those names decide.
       qualified = found.select { |t| t =~ /::|\.|#/ }
-      (qualified.empty? ? found : qualified).first(6)
+      names = qualified.empty? ? found : qualified
+      if python_only?(finding)
+        names = names.reject { |t| t =~ PYTHON_FILE_NAME || (t.include?(".") && PYTHON_BUILTINS.include?(t.split(".").first)) }
+      end
+      names.first(6)
     end
 
     private
+      def python_only?(finding)
+        finding.affects.any? && finding.affects.all? { |a| a[:ecosystem] == "PyPI" }
+      end
+
       # When the advisory names the vulnerable function or class, look for it in the app's own code:
       # found -> really exposed (with the line); not found -> the package is there but the app does not call it.
       def named_code_check(finding, base)
@@ -69,6 +84,7 @@ module ExposureAudit
 
         symbols = named_symbols(finding)
         return base if symbols.empty?
+        return python_code_check(finding, base, symbols) if python_only?(finding)
 
         ruby = finding.affects.any? { |a| a[:ecosystem] == "RubyGems" }
         # [symbol, regex, the plain text every match holds]
@@ -101,12 +117,17 @@ module ExposureAudit
                  .first(3)
                  .map { |h| h + [sym] }
         end
-        names = symbols.map { |x| "`#{x}`" }.join(", ")
         # A copied library: only a copy that pages load (a view, layout or asset list refers to it) counts.
         if hits.any? && finding.affects.all? { |a| a[:origin] == :vendored_js } &&
            Array(base[:evidence]).none? { |p, _, _| p =~ %r{(\A|/)(app/views|app/helpers|config)/|\.html?\z} }
           hits = []
         end
+        named_verdict(base, symbols, hits)
+      end
+
+      # hits: [path, line, text, symbol] for each place the app's own code uses a name from the advisory.
+      def named_verdict(base, symbols, hits)
+        names = symbols.map { |x| "`#{x}`" }.join(", ")
         if hits.any?
           used = hits.map(&:last).uniq.map { |x| "`#{x}`" }.join(", ")
           { verdict: "Yes", reason: "The advisory names #{names}; the app's own code uses #{used}. #{base[:reason]}".strip,
@@ -221,8 +242,7 @@ module ExposureAudit
       end
 
       def python(a)
-        mod = a[:package].downcase.tr("-", "_")
-        hits = @source.grep("^\\s*(import|from)\\s+#{Regexp.escape(mod)}(\\.|\\s|$)", dirs: [File.dirname(a[:lockfile])], globs: ["*.py"], limit: 5)
+        hits = python_imports(a).first(5)
         return { verdict: "Unlikely", why: :environment, reason: "Only in a development/test requirements file.", evidence: [] } if a[:dev] == true
         if File.dirname(a[:lockfile]) =~ TOOLING_DIR
           return { verdict: "Unlikely", why: :tooling, reason: "Only used by the script or tooling in #{File.dirname(a[:lockfile])}, which is not part of the running app.", evidence: [] }
@@ -230,6 +250,49 @@ module ExposureAudit
         return { verdict: "Yes", reason: "Imported by the project's Python code.", evidence: hits } unless hits.empty?
 
         { verdict: "Needs review", reason: "Installed for the Python code in #{File.dirname(a[:lockfile])}; not imported directly (it may come in underneath another package).", evidence: [] }
+      end
+
+      # Lines that import the package: `import yaml`, `import os, yaml as y`, `from yaml import x`, and for a
+      # module inside a shared namespace `from google.cloud import storage`.
+      def python_imports(a)
+        @python_imports ||= {}
+        @python_imports[[a[:package], File.dirname(a[:lockfile])]] ||= begin
+          forms = PythonModules.for(a[:package], @source.root).map do |mod|
+            m = Regexp.escape(mod)
+            parent, _, child = mod.rpartition(".")
+            inside = parent.empty? ? "" : "|from\\s+#{Regexp.escape(parent)}\\s+import\\s+([^#]*[ ,(])?#{Regexp.escape(child)}([ ,;)]|$)"
+            "from\\s+#{m}(\\.|\\s)|import\\s+([^#]*[ ,])?#{m}([., ;]|$)#{inside}"
+          end
+          @source.grep("^\\s*(#{forms.join('|')})", dirs: [File.dirname(a[:lockfile])], globs: ["*.py"], limit: nil)
+        end
+      end
+
+      # The advisory's names in Python code. Only files that import the package count, so another library's
+      # `load` or `Session` does not: `yaml.load(`, `y.load(` after `import yaml as y`, `from yaml import load`,
+      # or the last part alone when it is distinctive (`SandboxedEnvironment`, `full_load`).
+      def python_code_check(finding, base, symbols)
+        imports = finding.affects.flat_map { |a| python_imports(a) }.uniq
+        aliases = imports.flat_map { |_, _, t| t.scan(/([\w.]+)\s+as\s+(\w+)/) }
+        files = imports.map { |i| [i.first, true] }.to_h
+        dirs = finding.affects.map { |a| File.dirname(a[:lockfile].to_s) }.uniq
+        wanted = symbols.map { |s| [s, python_pattern(s.tr("#", "."), aliases), s.split(/\.|#/).last] }
+        needles = wanted.map(&:last).uniq.sort
+        hits = files.empty? ? [] : wanted.flat_map do |sym, pattern, needle|
+          @source.grep_within(needles, pattern, dirs: dirs, globs: ["*.py"], limit: nil, exclude: SKIP_FOR_NAMED, needle: needle)
+                 .select { |path, _, text| files[path] && path !~ LIBRARY_FILE && path !~ TOOLING_DIR && text !~ COMMENT_LINE }
+                 .first(3).map { |h| h + [sym] }
+        end
+        named_verdict(base, symbols, hits)
+      end
+
+      def python_pattern(symbol, aliases)
+        *before, last = symbol.split(".")
+        word = Regexp.escape(last)
+        return "\\b#{word}\\b" if before.empty? || last =~ /\A[A-Z]\w{7,}\z/ || (last.length >= 8 && last.include?("_"))
+
+        owner = before.last
+        owners = [owner] + aliases.select { |name, _| name.split(".").last == owner }.map(&:last)
+        "\\b(#{owners.uniq.map { |o| Regexp.escape(o) }.join('|')})\\.#{word}\\b|^\\s*from\\s+\\S+\\s+import\\s.*\\b#{word}\\b"
       end
 
       # A copied library matters only if a page loads it: look for its file name in layouts, views,

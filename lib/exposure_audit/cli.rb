@@ -170,6 +170,8 @@ module ExposureAudit
           risky.first(5).each do |g|
             @out.puts "    #{g.risk.upcase.ljust(7)} #{g.name} #{g.from || (g.pending ? '(in the Gemfile)' : '(new)')}#{g.to ? " -> #{g.to}" : ''}: #{g.signals.first[:text]}"
           end
+          hint = GemNames.hint(changes)
+          @out.puts "    #{hint}" if hint
         end
         if config
           gaps = Remediation.gaps(result, config)

@@ -21,15 +21,16 @@ module ExposureAudit
       # Turn any scan off with false.
       scans:
         gems: true            # Gemfile.lock (every one in the project) against OSV.dev (GitHub + RubySec advisories)
-        npm: true             # package-lock.json, npm-shrinkwrap.json, yarn.lock, pnpm-lock.yaml
-        python: true          # requirements*.txt (pinned lines), poetry.lock, Pipfile.lock
+        npm: true             # package-lock.json, npm-shrinkwrap.json, yarn.lock, pnpm-lock.yaml, bun.lock
+        python: true          # requirements*.txt, poetry.lock, Pipfile.lock, uv.lock
         vendored_gems: true   # gems copied under vendor/ and gemspec dependencies pinned to one version
         vendored_js: true     # JavaScript libraries copied into the project (jQuery, Bootstrap, CKEditor, ...)
         bundled_js: true      # libraries inside built bundles and concatenated files (their license banners, read
                               # whole) and inside source maps (*.js.map): a few seconds on a large app
         assets: true          # Rails asset pipelines without a lockfile: import maps (config/importmap.rb),
                               # CDN <script>/<link> tags, and JS/CSS inside asset gems (jquery-rails, bootstrap, ...)
-        github_actions: true  # `uses: owner/repo@v1.2.3` in .github/workflows against OSV.dev's GitHub Actions advisories
+        github_actions: true  # `uses: owner/repo@v1.2.3` (or `@<commit> # v1.2.3`) in .github/workflows against OSV.dev's
+                              # GitHub Actions advisories
         runtimes: true        # pinned Ruby and Node.js versions against NVD, plus end-of-life dates
         services: true        # database, cache, search and web server images (postgres, mysql, redis, nginx, ...)
                               # and base OS images (debian, ubuntu, alpine) in Dockerfiles and compose files:
