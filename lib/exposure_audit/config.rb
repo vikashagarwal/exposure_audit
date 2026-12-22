@@ -35,7 +35,8 @@ module ExposureAudit
                               # and base OS images (debian, ubuntu, alpine) in Dockerfiles and compose files:
                               # end-of-life dates, and NVD CVEs when the exact version is pinned
         gem_diff: true        # gems added or updated in Gemfile.lock since gem_diff.base: downloads the old and new
-                              # .gem from rubygems.org (read as data, never run) and flags risky changes
+                              # .gem from rubygems.org (read as data, never run) and flags risky changes,
+                              # and new gems whose name is unknown there or almost a well-known gem's
         bundler_audit: true   # `bundle-audit check --update` on every Gemfile.lock (bundled with this gem)
         npm_audit: true       # `npm audit --package-lock-only` on every package-lock.json (needs npm on PATH)
         exploits: true        # marks CVEs attackers are using (CISA KEV catalog) and the chance of
@@ -48,6 +49,10 @@ module ExposureAudit
                               # is scanned, nothing when --ref is
         fail_on: high         # exit 1 when a gem update is this risky: none | low | medium | high
         max_gems: 50          # review at most this many changed gems per run
+        min_downloads: 1000   # a newly added gem with fewer downloads than this is flagged (0 = never)
+        allow: []             # new gems you have checked: their names and download counts are not flagged
+        mirrors: []           # hosts of your own mirrors of rubygems.org (gems.example.com): gems locked to them
+                              # are reviewed like rubygems.org ones. Gems from any other server are not reviewed
 
       bundler_audit:
         update: true          # refresh the ruby-advisory-db before checking (`--update`)
@@ -105,7 +110,8 @@ module ExposureAudit
     DEFAULTS = {
       "scans" => SCANS.map { |s| [s, true] }.to_h,
       "bundler_audit" => { "update" => true, "ignore" => [] },
-      "gem_diff" => { "base" => nil, "fail_on" => "high", "max_gems" => 50 },
+      "gem_diff" => { "base" => nil, "fail_on" => "high", "max_gems" => 50, "min_downloads" => 1000,
+                      "allow" => [], "mirrors" => [] },
       "npm_audit" => { "omit_dev" => false, "timeout_minutes" => 5 },
       "brakeman" => { "timeout_minutes" => 60, "json_file" => nil, "extra_args" => [] },
       "runtimes" => { "ruby" => nil, "node" => nil },

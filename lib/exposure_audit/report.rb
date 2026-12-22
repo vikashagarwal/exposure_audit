@@ -197,11 +197,13 @@ module ExposureAudit
         md << "**Not checked: #{gaps.map { |g| "#{g[:scan]} (#{g[:detail]})" }.join(', ')}.** No findings from these does not mean nothing is there.\n\n"
       end
       unless gem_changes.empty?
-        md << "## Gem updates to review\n\nGems added or updated in the lockfile, compared with the version before (both .gem files read as data, nothing run). A high risk is not proof of malware: read the diff before installing.\n\n"
+        md << "## Gem updates to review\n\nGems added or updated in the lockfile (or just added to the Gemfile), compared with the version before; a new gem's name, age and downloads are checked too. The .gem files are read as data, nothing is run. A high risk is not proof of malware: read the diff before installing.\n\n"
         md << "| Risk | Gem | From | To | Published | What changed |\n|---|---|---|---|---|---|\n"
         gem_changes.each do |g|
-          what = g.error ? "could not be reviewed: #{g.error}" : (g.signals.empty? ? "nothing risky found" : g.signals.map { |x| "#{x[:level]}: #{x[:text]}#{x[:where].empty? ? '' : " (#{x[:where].join(', ')})"}" }.join("<br>"))
-          md << "| #{g.risk == 'high' ? '**HIGH**' : g.risk} | #{md_cell(g.name)} | #{g.from || 'new'} | #{g.to} | #{g.published || '—'} | #{md_cell(what)} |\n"
+          what = g.signals.map { |x| "#{x[:level]}: #{x[:text]}#{x[:where].empty? ? '' : " (#{x[:where].join(', ')})"}" }
+          what << "could not be reviewed: #{g.error}" if g.error
+          what = what.empty? ? "nothing risky found" : what.join("<br>")
+          md << "| #{g.risk == 'high' ? '**HIGH**' : g.risk} | #{md_cell(g.name)} | #{g.from_text} | #{g.to || '—'} | #{g.published || '—'} | #{md_cell(what)} |\n"
         end
         md << "\n"
       end
@@ -432,7 +434,7 @@ module ExposureAudit
         <% end -%>
         <% risky = gem_changes.select { |g| g.risk == "high" } -%>
         <% unless risky.empty? -%>
-          <div class="banner red"><a class="banner-link" href="#gem-updates">⚠ <%= risky.size %> gem update<%= risky.size == 1 ? " looks" : "s look" %> risky: <%= h risky.first(3).map { |g| "#{g.name} #{g.to}" }.join(", ") %> →</a> <small>Read the diff before installing.</small></div>
+          <div class="banner red"><a class="banner-link" href="#gem-updates">⚠ <%= risky.size %> gem update<%= risky.size == 1 ? " looks" : "s look" %> risky: <%= h risky.first(3).map { |g| [g.name, g.to].compact.join(" ") }.join(", ") %> →</a> <small>Check before installing.</small></div>
         <% end -%>
         <% unless gaps.empty? -%>
           <div class="banner amber">⚠ <%= gaps.size %> scan<%= gaps.size == 1 ? "" : "s" %> did not run: <%= h gaps.map { |g| g[:scan] }.join(", ") %>. <small>No findings from <%= gaps.size == 1 ? "it" : "them" %> does not mean nothing is there. <a href="#coverage" style="color:inherit">What was checked</a></small></div>
@@ -489,14 +491,14 @@ module ExposureAudit
 
       <% unless gem_changes.empty? -%>
       <h2 id="gem-updates">Gem updates to review <span class="count">(<%= gem_changes.size %>)</span></h2>
-      <p class="muted">Gems added or updated in the lockfile since <%= h(@config.dig_s("gem_diff", "base") || "HEAD") %>, each compared with the version before. Both .gem files are downloaded from rubygems.org and read as data; nothing is installed or run. A high risk is not proof of malware: read the diff before installing.</p>
+      <p class="muted">Gems added or updated in the lockfile (or just added to the Gemfile) since <%= h(@config.dig_s("gem_diff", "base") || "HEAD") %>, each compared with the version before; a new gem's name, age and downloads are checked too. The .gem files are downloaded from rubygems.org and read as data; nothing is installed or run. A high risk is not proof of malware: read the diff before installing.</p>
       <div class="scroll-x"><table class="plan"><tr><th>Risk</th><th>Gem</th><th>From → to</th><th>Published</th><th>What changed</th></tr>
       <% gem_changes.each do |g| -%>
         <tr><td><strong style="color:<%= RISK_COLOR.fetch(g.risk.to_s, 'var(--review)') %>"><%= h g.risk.to_s.upcase %></strong></td>
-        <td class="mono nowrap"><a href="https://rubygems.org/gems/<%= h g.name %>/versions/<%= h g.to %>"><%= h g.name %></a><div class="muted small"><%= h g.lockfile %></div></td>
-        <td class="mono nowrap"><%= h(g.from || "new gem") %> → <%= h g.to %></td>
+        <td class="mono nowrap"><% if g.to %><a href="https://rubygems.org/gems/<%= h g.name %>/versions/<%= h g.to %>"><%= h g.name %></a><% else %><%= h g.name %><% end %><div class="muted small"><%= h g.lockfile %></div></td>
+        <td class="mono<%= " nowrap" unless g.pending %>"><%= h g.from_text %><%= g.to ? " → #{h g.to}" : "" %></td>
         <td class="mono small"><%= h(g.published || "—") %></td>
-        <td><% if g.error %><span class="bad">Could not be reviewed: <%= h g.error %></span><% elsif g.signals.empty? %><span class="ok">Nothing risky found</span><% else %><% g.signals.each do |x| %><div><strong style="color:<%= RISK_COLOR[x[:level]] %>"><%= h x[:level] %></strong> <%= h x[:text] %><% unless x[:where].empty? %><div class="mono small muted"><%= x[:where].map { |w| h w }.join("<br>") %></div><% end %></div><% end %><% end %></td></tr>
+        <td><% if g.error %><div class="bad">Could not be reviewed: <%= h g.error %></div><% end %><% if g.signals.empty? %><% unless g.error %><span class="ok">Nothing risky found</span><% end %><% else %><% g.signals.each do |x| %><div><strong style="color:<%= RISK_COLOR[x[:level]] %>"><%= h x[:level] %></strong> <%= h x[:text] %><% unless x[:where].empty? %><div class="mono small muted"><%= x[:where].map { |w| h w }.join("<br>") %></div><% end %></div><% end %><% end %></td></tr>
       <% end -%>
       </table></div>
       <% end -%>

@@ -107,6 +107,29 @@ class GemDiffTest < Minitest::Test
     assert_match(%r{github\.com/acme/acme to github\.com/someone-else/acme}, s.find { |x| x[:id] == :source_moved }[:text])
   end
 
+  # Adding exposure_audit to a project with --base must not fail that project's run.
+  def test_this_gem_does_not_flag_itself
+    root = File.expand_path("..", __dir__)
+    files = Dir.chdir(root) { Dir["lib/**/*.rb", "lib/**/*.rake", "exe/*"].map { |f| [f, File.read(f, encoding: "UTF-8")] }.to_h }
+    s = GD.signals(nil, read(files: files), versions([["1.0.0", OLD_TIME]]), change(nil, "1.0.0"))
+    assert_empty s.select { |x| x[:level] == "high" }.map { |x| [x[:id], x[:where]] }
+  end
+
+  def test_every_pattern_matches_and_its_hints_do_not_skip_it
+    { decode_eval: ["eval(Base64.decode64(x))", "Base64.decode64(x).then { |c| instance_eval(c) }", "eval(x.reverse)", "eval([x].pack('H*'))"],
+      credentials: %w[~/.ssh/ id_rsa id_ed25519 .aws/credentials .gem/credentials .npmrc .netrc .docker/config.json .kube/config
+                      .git-credentials GITHUB_TOKEN AWS_SECRET_ACCESS_KEY GEM_HOST_API_KEY RUBYGEMS_API_KEY NPM_TOKEN],
+      agent_config: %w[.claude/x CLAUDE.md .cursor/x .cursorrules .windsurf copilot-instructions .github/copilot mcp.json
+                       .vscode/settings.json .codex/ AGENTS.md .gemini/],
+      network: ["Net::HTTP", "TCPSocket", "Socket.tcp", "URI.open", "OpenURI", "open-uri", "HTTParty", "Faraday.new", "RestClient",
+                "Excon.get", "HTTPClient.new", "Resolv::DNS", "curl -s", "wget -q"],
+      shell: ["system(1)", "exec(1)", "spawn(1)", "Kernel.system", "Process.spawn", "Open3.x", "IO.popen", "%x{ls}", "`ls \#{d}`"],
+      env_dump: ["ENV.to_h", "ENV.each"], blob: ["A" * 420, "\\x41" * 110] }.each do |id, lines|
+      pattern = GD::PATTERNS.find { |p| p[1] == id }
+      lines.each { |l| assert_equal 1, GD.hits({ "a.rb" => l }, pattern[3], pattern[5]).size, "#{id}: #{l[0, 40]}" }
+    end
+  end
+
   def test_method_names_are_not_shell_calls
     shell = GD::PATTERNS.find { |p| p[1] == :shell }[3]
     ["def spawn(limit:, offset:)", "array.spawn(limit: 1)", "worker.exec(query)", "def system(x)"].each do |line|
@@ -135,15 +158,24 @@ class GemDiffTest < Minitest::Test
     assert(s.all? { |x| x[:level] == "medium" })
   end
 
-  def with_stubs(gems)
+  # gems: { "name-version" => .gem bytes }. downloads: { name => count }. A name in neither is not on rubygems.org.
+  def with_stubs(gems, downloads: {}, published: NEW_TIME)
     sc = GD.singleton_class
     hc = ExposureAudit::Http.singleton_class
+    numbers = gems.keys.map { |k| k.match(/\A(.+)-(\d[^-]*)\z/).captures }
     sc.send(:alias_method, :__real_fetch, :fetch)
     hc.send(:alias_method, :__real_get_json, :get_json)
     sc.send(:remove_method, :fetch)
     hc.send(:remove_method, :get_json)
-    sc.send(:define_method, :fetch) { |name, version| gems.fetch("#{name}-#{version}") { raise ExposureAudit::Error, "not on rubygems.org" } }
-    hc.send(:define_method, :get_json) { |_url, **_kw| [{ "number" => "1.1.0", "platform" => "ruby", "created_at" => NEW_TIME.utc.iso8601 }] }
+    sc.send(:define_method, :fetch) { |name, version| gems["#{name}-#{version}"] || raise(ExposureAudit::Error, "download failed") }
+    hc.send(:define_method, :get_json) do |url, **_kw|
+      name = url[%r{([^/]+)\.json\z}, 1]
+      list = numbers.select { |n, _| n == name }.map(&:last).reverse
+      next nil if list.empty?
+      next({ "downloads" => downloads.fetch(name, 5_000_000) }) if url.include?("/gems/")
+
+      list.map { |v| { "number" => v, "platform" => "ruby", "created_at" => published.utc.iso8601 } }
+    end
     yield
   ensure
     sc.send(:remove_method, :fetch)
@@ -159,16 +191,17 @@ class GemDiffTest < Minitest::Test
       "acme-1.0.0" => build_gem("acme", "1.0.0", files: { "lib/a.rb" => "x\n" }),
       "acme-1.1.0" => build_gem("acme", "1.1.0", files: { "lib/a.rb" => "x\n", "lib/rubygems_plugin.rb" => "y\n" }),
       "calm-1.0.0" => build_gem("calm", "1.0.0", files: { "lib/c.rb" => "x\n" }),
-      "calm-1.1.0" => build_gem("calm", "1.1.0", files: { "lib/c.rb" => "x\n" })
+      "calm-1.1.0" => build_gem("calm", "1.1.0", files: { "lib/c.rb" => "x\n" }),
+      "gone-9.9.9" => nil
     }
     list = [GD::Change.new(name: "calm", from: "1.0.0", to: "1.1.0", lockfile: "Gemfile.lock", signals: []),
             GD::Change.new(name: "acme", from: "1.0.0", to: "1.1.0", lockfile: "Gemfile.lock", signals: []),
-            GD::Change.new(name: "gone", from: nil, to: "9.9.9", lockfile: "Gemfile.lock", signals: [])]
+            GD::Change.new(name: "gone", from: "9.9.8", to: "9.9.9", lockfile: "Gemfile.lock", signals: [])]
     out = with_stubs(gems) { GD.review(list) }
     assert_equal %w[acme gone calm], out.map(&:name)
     assert_equal %w[high unknown none], out.map(&:risk)
     assert_equal "2026-01-01".size, out.first.published.size
-    assert_match(/not on rubygems/, out[1].error)
+    assert_match(/download failed/, out[1].error)
   end
 
   LOCK = <<~LOCK

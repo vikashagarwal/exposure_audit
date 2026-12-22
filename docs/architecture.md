@@ -20,7 +20,7 @@ calls them in order and returns a `Result`, which the reports are written from.
        │
  8 History       new since the last run, fixed since the last run, ignored
        │
- 9 Gem updates   gems changed since a base ref, each compared with its previous version
+ 9 Gem updates   gems changed since a base ref, each compared with its previous version; names of new gems
        │
 10 Reports       Fix first · What was checked · HTML · Markdown · JSON · SARIF · CycloneDX SBOM · VEX
 ```
@@ -43,7 +43,8 @@ Lookups send package names, versions and advisory ids, never code (see Privacy i
 | 6 | `exploits.rb` | CISA KEV catalog and FIRST EPSS scores (cached for a day). OSV `MAL-` advisories are marked malicious in `Scanner#mark_malicious`. |
 | 7 | `exposure.rb` | The verdict for each finding: Really exposed, Probably exposed, Needs review, Installed only (with why: development/test/build environment, unused copy, tooling script). Looks for `require`/`import` lines, view and layout tags, and the code an advisory names. |
 | 8 | `history.rb` | `history.json` in the report folder: what was open last time, so the report can say what is new and what was fixed. Ignores from the config are applied right after, in `Scanner#run`. |
-| 9 | `gem_diff.rb` | For each gem added or updated since `--base` (default `HEAD`), downloads the old and new `.gem` from rubygems.org, reads them with RubyGems' tar reader, and compares metadata and files for risky changes. |
+| 9 | `gem_diff.rb` | For each gem added or updated since `--base` (default `HEAD`), downloads the old and new `.gem` from rubygems.org, reads them with RubyGems' tar reader, and compares metadata and files for risky changes. Also takes gems just added to the `Gemfile`; gems locked to another gem server are left out (`from_rubygems`). |
+| 9 | `gem_names.rb` | For gems new to the project: is the name on rubygems.org, is it almost a well-known gem's (`popular_gems.txt`, refreshed with `script/update_popular_gems.rb`) or one of the project's, and has anyone downloaded it. |
 | 10 | `remediation.rb` | **Fix first** (one action per vulnerable package, in priority order) and **What was checked** (every scan's status). |
 | 10 | `report.rb` | HTML (one self-contained page), Markdown, JSON, SARIF, `packages.csv`. |
 | 10 | `cyclonedx.rb` | CycloneDX 1.5 SBOM (components, hashes, dependency graph) and VEX (analysis state, justification, evidence). |

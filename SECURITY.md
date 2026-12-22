@@ -6,7 +6,8 @@ Security fixes go into the latest release. Upgrade with `gem update exposure_aud
 
 | Version | Supported |
 |---|---|
-| 0.1.x (latest) | Yes |
+| The [latest release](https://rubygems.org/gems/exposure_audit) | Yes |
+| Older releases | No: upgrade |
 
 ## Reporting a vulnerability in exposure_audit
 

@@ -17,16 +17,16 @@ JavaScript or CSS library it loads, the Ruby and Node.js versions it runs on, th
 server images it runs in containers, and its own code. For each one it says **whether the app really uses the
 vulnerable part** or only has the package installed, and flags what attackers are **already exploiting** (CISA
 KEV, EPSS) and **malicious packages**. Before you install a gem update, it **reviews what the new version
-changed** (a native extension, a RubyGems plugin, decode-and-eval code, credential or AI-agent file access). It
-writes a report that says what to fix first, which you can read, share or feed to CI, plus a CycloneDX SBOM and
-VEX for other security tools.
+changed** (a native extension, a RubyGems plugin, decode-and-eval code, credential or AI-agent file access), and
+flags **new gems whose name does not exist or looks like a well-known gem's**. It writes a report that says what to
+fix first, which you can read, share or feed to CI, plus a CycloneDX SBOM and VEX for other security tools.
 
 Why it exists: [AI is making vulnerabilities arrive faster](https://www.linkedin.com/feed/update/urn:li:activity:7540376365594808320/)
 (LinkedIn post).
 
 ```
 $ exposure_audit
-exposure_audit 0.4.0 — /srv/shop (working tree on main (4f2c9a1d0be), with uncommitted changes)
+exposure_audit 0.5.0 — /srv/shop (working tree on main (4f2c9a1d0be), with uncommitted changes)
   1842 packages in 7 sources; scans: vendored_js, bundled_js, assets, osv, bundler_audit, npm_audit, runtimes, services, brakeman, gem_diff, exploits, exposure
   Open findings: 11 (critical 0, high 0, moderate 10, low 1)
   Really exposed: 3 · Probably exposed: 4 · Needs review: 2 · Installed only, safe: 2
@@ -44,7 +44,7 @@ exposure_audit 0.4.0 — /srv/shop (working tree on main (4f2c9a1d0be), with unc
 ```
 
 - [Quick start](#quick-start)
-- [New in 0.4.0](#new-in-040)
+- [New in 0.5.0](#new-in-050)
 - [Reviewing gem updates before you install them](#reviewing-gem-updates-before-you-install-them)
 - [What it checks](#what-it-checks)
 - [What it does not check](#what-it-does-not-check)
@@ -82,27 +82,22 @@ exposure_audit 0.4.0 — /srv/shop (working tree on main (4f2c9a1d0be), with unc
    - Each finding carries three separate signals: **severity** (how bad the bug is), **exploit activity** (CISA KEV,
      EPSS: are attackers using it) and **exposure** (does this app use the vulnerable part).
 
-## New in 0.4.0
+## New in 0.5.0
 
-- **Gem update review** (`gem_diff` scan): gems added or updated in `Gemfile.lock` since a git ref are compared
-  with the version before, and risky changes are flagged before you install them
-  ([details](#reviewing-gem-updates-before-you-install-them)).
-- **Fix first**: one action per vulnerable package (the lowest version that fixes all its advisories), with
-  where it sits, how it is pulled in, severity, exploit activity, exposure and evidence, in the order to fix them.
-- **What was checked**: every scan, and whether it ran, was turned off or failed. A scan that did not run gets a
-  warning banner and a "Not checked" line in the summary.
-- **Clickable banners**: one known-exploited, malicious or really-exposed finding links straight to it; several
-  open the findings list filtered to them.
-- **SBOM**: each package's checksum from the lockfile (`hashes`) and the dependency graph (`dependencies`: which
-  package pulls in which).
-- **VEX**: the evidence lines behind each verdict, and a justification for each kind of "not affected"
-  (`requires_environment` for development, test and build tools; `code_not_reachable` for unused copies and scripts).
-- **Docs**: this quick start, [what it does not check](#what-it-does-not-check),
-  [how it works](docs/architecture.md), and the version details moved to [docs/compatibility.md](docs/compatibility.md).
-- **No slower**: 38–40 s on a large app with an SBOM and VEX (0.3.1: 39–47 s). A `--ref` scan of a repository with unpinned Python requirements no longer exports the whole commit (311 s → 71 s on a 1.7 GB repository).
+- **Is that the gem you meant?** A gem that is new to the project is checked by name, downloads and age, before you
+  install it ([details](#new-gems-made-up-mistyped-and-lookalike-names)). It is flagged when:
+  - it is **not on rubygems.org**: a name an AI assistant made up, a typo, or a gem removed from there. Anyone can
+    register a free name;
+  - its name is **almost a well-known gem's** (`nokogirl` for `nokogiri`) and few people use it;
+  - it has **hardly any downloads**.
+- **Before `bundle lock` too**: gems added to the `Gemfile` and not locked yet are reviewed at their latest version.
+- **Private gem servers**: gems locked to another server are no longer looked up on rubygems.org. If yours mirrors
+  rubygems.org, list it in `gem_diff.mirrors`.
+- **Adding exposure_audit to a project** no longer makes the gem update review flag exposure_audit itself.
 
-0.3.0 added known-exploited and EPSS flags, malicious packages, server and base OS images, SBOM and VEX output and
-the HTML report's filters and themes. Full list: [CHANGELOG.md](CHANGELOG.md).
+0.4.0 added the gem update review, Fix first, What was checked, clickable banners, and checksums, the dependency
+graph and evidence in the SBOM and VEX. 0.3.0 added known-exploited and EPSS flags, malicious packages, server and
+base OS images, SBOM and VEX output and the HTML report's filters and themes. Full list: [CHANGELOG.md](CHANGELOG.md).
 
 ## What it checks
 
@@ -121,7 +116,7 @@ Every source is found anywhere in the project, not only at the root. That includ
 | `assets` | what a Rails asset pipeline loads without a lockfile: **import map pins** (`config/importmap.rb`, versions from the pin URL or the `# @1.2.3` comment), **CDN tags** (`<script src>`, `<link href>`, `javascript_include_tag` on jsDelivr, unpkg, cdnjs, code.jquery.com, Google Hosted Libraries, BootstrapCDN, esm.sh, jspm), and the **library inside asset gems** (`bootstrap`, `bootstrap-sass`, `jquery-rails`, `jquery-ui-rails`, `select2-rails`, `momentjs-rails`, ...) | OSV.dev, as the npm package |
 | `runtimes` | the Ruby and Node.js versions the project pins: `.ruby-version`, `.rvmrc`, `.nvmrc`, `.node-version`, `.tool-versions`, `Gemfile` `ruby`, `Gemfile.lock` `RUBY VERSION`, `package.json` `engines` and `volta`, Dockerfile `FROM ruby:`/`FROM node:`/`ARG RUBY_VERSION=`, compose images; Node.js LTS codenames (`lts/hydrogen`, `node:gallium-alpine`) and lines (`18.x`, `^16.13.0`) too | NVD (CVEs for that exact version) and endoflife.date (end of support, latest patch) |
 | `services` | the servers and base OS images the project runs in containers: `FROM` lines in Dockerfiles and `image:` lines in compose files. PostgreSQL (`postgres`, `postgis/postgis`), MySQL, MariaDB, Redis, Elasticsearch, MongoDB, Memcached, RabbitMQ and nginx, including their `bitnami/` images; Debian, Ubuntu and Alpine, also from the suffix of other images (`ruby:3.3-slim-bookworm`, `node:20-alpine3.19`). Reads `${VAR:-default}` tags; skips untagged and `latest` images | endoflife.date (end of support, latest patch). For an exact server version (`redis:7.2.4`), NVD CVEs too. OS images get end-of-life only: their CVEs are in their packages, which need an image scanner such as `trivy image` |
-| `gem_diff` | gems added or updated in each `Gemfile.lock` since a git ref (`--base`; `HEAD` when the working tree is scanned): the old and new `.gem` files, read as data | the version before it, and the gem's release history on rubygems.org ([below](#reviewing-gem-updates-before-you-install-them)) |
+| `gem_diff` | gems added or updated in each `Gemfile.lock` since a git ref (`--base`; `HEAD` when the working tree is scanned): the old and new `.gem` files, read as data; for new gems (also ones only in the `Gemfile` so far), the name, downloads and age | the version before it, a list of the most downloaded gem names that ships with this gem, and the gem's release history on rubygems.org ([below](#reviewing-gem-updates-before-you-install-them)) |
 | `bundler_audit` | `bundle-audit check --update` on every `Gemfile.lock` | ruby-advisory-db |
 | `npm_audit` | `npm audit --package-lock-only` on every `package-lock.json` with whichever npm is on the PATH, 6 or newer (yarn, pnpm and bun lockfiles are covered by OSV only) | npm registry advisories |
 | `brakeman` | the app's own Ruby code: every folder with a `config/application.rb`, or `config/environment.rb` for Rails 2.x (so `src/` or `apps/web` in a monorepo too) | Brakeman's checks (SQL injection, XSS, mass assignment, ...) |
@@ -151,8 +146,8 @@ So that "no findings" is read correctly:
   PHP, .NET or Rust lockfiles.
 - **OS packages inside container images** are not checked (only the image's end of life); use `trivy image`.
 - **Unknown vulnerabilities.** Advisories come from OSV.dev, NVD, ruby-advisory-db and npm. A bug nobody has
-  reported yet is not found. The gem update review looks for risky *changes*, which can catch some new malware,
-  but it is a heuristic, not a guarantee.
+  reported yet is not found. The gem update review looks for risky *changes* and for suspicious names of new gems,
+  which can catch some new malware, but it is a heuristic, not a guarantee.
 - **Private registries.** Gems and npm packages from a private server are listed, but no advisory database
   knows about them.
 
@@ -166,7 +161,7 @@ group :development do
 end
 ```
 
-To stay on one release line (new scans arrive in minor versions), pin it: `gem "exposure_audit", "~> 0.4.0"`.
+To stay on one release line (new scans arrive in minor versions), pin it: `gem "exposure_audit", "~> 0.5.0"`.
 
 Or on its own, without touching the app:
 
@@ -294,12 +289,33 @@ data: nothing is installed, loaded or run. Each change gets a risk:
 | **low** | a release less than 3 days old (malicious releases are often yanked within days); a major version jump |
 
 A gem new to the lockfile has nothing to compare with, so it gets only the high signals, plus "builds a native
-extension" and "first published recently" as medium. Each signal lists the files and lines behind it; comment
+extension" and "first published recently" as medium, and the name checks
+[below](#new-gems-made-up-mistyped-and-lookalike-names). Each signal lists the files and lines behind it; comment
 lines are not counted. A risk is a reason to read the diff (`gem fetch NAME -v VERSION`, then compare), not proof
 of malware: many good gems build native extensions.
 
 A high-risk update makes the run exit with status 1 (`gem_diff.fail_on: high`); set it to `none` to only report.
 Downloaded `.gem` files are cached in `~/.cache/exposure_audit/gems`, so the same version is fetched once.
+
+### New gems: made-up, mistyped and lookalike names
+
+AI assistants sometimes suggest gems that do not exist, and people mistype names. Attackers register such names
+and wait. So a gem that is new to the project is also checked from the outside:
+
+| Risk | What it looks like |
+|---|---|
+| **high** | rubygems.org has no gem by that name, or no such version (yanked); the name is one letter, or one `-`/`_`, away from a well-known gem and it has under 100,000 downloads; it has fewer than `min_downloads` downloads and was first published less than 30 days ago |
+| **medium** | fewer than `min_downloads` downloads (1000 by default); the name is one letter away from a gem the project already uses; it is not on rubygems.org, but the project also uses another gem server it may come from |
+
+Add the gem to the `Gemfile` and run `exposure_audit` before `bundle install`: a gem that is not locked yet is
+reviewed at its latest version.
+
+"Well-known" is a list of the 2,000 most downloaded gem names that ships with exposure_audit, so no lookup is
+needed for it. The rules are fixed; no AI is involved. A name you have checked goes in `gem_diff.allow`, which
+silences the name and download checks for it (its code is still reviewed).
+
+Gems locked to a server other than rubygems.org are not looked up there: the report says how many were left out,
+and from which server. If the server is a mirror of rubygems.org, add its host to `gem_diff.mirrors`.
 
 ## The report
 
@@ -389,7 +405,8 @@ scans:
                         # and base OS images (debian, ubuntu, alpine) in Dockerfiles and compose files:
                         # end-of-life dates, and NVD CVEs when the exact version is pinned
   gem_diff: true        # gems added or updated in Gemfile.lock since gem_diff.base: downloads the old and new
-                        # .gem from rubygems.org (read as data, never run) and flags risky changes
+                        # .gem from rubygems.org (read as data, never run) and flags risky changes,
+                        # and new gems whose name is unknown there or almost a well-known gem's
   bundler_audit: true   # `bundle-audit check --update` on every Gemfile.lock (bundled with this gem)
   npm_audit: true       # `npm audit --package-lock-only` on every package-lock.json (needs npm on PATH)
   exploits: true        # marks CVEs attackers are using (CISA KEV catalog) and the chance of
@@ -402,6 +419,10 @@ gem_diff:
                         # is scanned, nothing when --ref is
   fail_on: high         # exit 1 when a gem update is this risky: none | low | medium | high
   max_gems: 50          # review at most this many changed gems per run
+  min_downloads: 1000   # a newly added gem with fewer downloads than this is flagged (0 = never)
+  allow: []             # new gems you have checked: their names and download counts are not flagged
+  mirrors: []           # hosts of your own mirrors of rubygems.org (gems.example.com): gems locked to them
+                        # are reviewed like rubygems.org ones. Gems from any other server are not reviewed
 
 bundler_audit:
   update: true          # refresh the ruby-advisory-db before checking (`--update`)
@@ -559,12 +580,27 @@ requests go out:
 | `api.first.org` (EPSS) | the CVE ids of the findings, 100 per request |
 | npm registry (`npm audit`) | the lockfile's package names and versions, as `npm audit` always does |
 | GitHub (`bundle-audit update`) | a `git pull` of ruby-advisory-db |
-| `rubygems.org` (`gem_diff`) | the names and versions of the gems that changed since the base ref: their release history, and their old and new `.gem` files are downloaded |
+| `rubygems.org` (`gem_diff`) | the names and versions of the gems that changed since the base ref (for new gems, also names that are only in the `Gemfile` so far): their release history, download count, and their old and new `.gem` files are downloaded. Gems locked to another gem server are left out |
 | PyPI (`pip install --dry-run`) | the requirement names, to resolve unpinned Python requirements (turn off with `python.resolve: false`) |
 
 Answers are cached in `~/.cache/exposure_audit` (OSV details, end-of-life data, the KEV catalog and EPSS
 scores for a day; downloaded `.gem` files for good, as a published version never changes). Set
 `NVD_API_KEY` to raise NVD's rate limit; it is sent only to NVD.
+
+### No AI needed
+
+exposure_audit does not use AI. It needs no Claude, ChatGPT or other AI account, model or API key, and it sends
+nothing to an AI service: the sites above are the only ones it contacts. It is plain Ruby that works by fixed
+rules (lockfile parsing, advisory lookups, code searches), so the same project gives the same results every
+time, and it runs offline apart from those lookups.
+
+What it needs: Ruby 2.3 or newer (Brakeman and bundler-audit are installed with the gem), and optionally `npm`
+for `npm audit`, `python3` with pip for unpinned Python requirements, and `git` for `--ref` and `--base`. A scan
+whose tool is missing is skipped with a note.
+
+The only AI-related things in it are checks: the gem update review flags a new gem version that touches AI
+coding-agent files (`.claude/`, `CLAUDE.md`, `.cursor/`, `mcp.json`, `AGENTS.md`, ...), and the exposure check
+treats a `.claude/` folder as tooling, like `scripts/` or `docs/`.
 
 ## Limits
 
@@ -591,7 +627,10 @@ scores for a day; downloaded `.gem` files for good, as a published version never
   does not run the code, follow calls built at runtime, or read compiled extension code. It covers gems from
   rubygems.org only (not git, path or private-registry gems, and not npm or Python packages), reads the plain
   `ruby` build of a gem with platform builds, skips `.gem` files over 25 MB, and reviews at most
-  `gem_diff.max_gems` changed gems per run. It does not yet check owner changes, whether a release matches its
+  `gem_diff.max_gems` changed gems per run (new gems first). The name checks know the 2,000 most downloaded gems and
+  the project's own; a lookalike of any other gem, or one two letters away, shows up only by its low downloads. A
+  gem that is in the `Gemfile` but not locked yet is looked up on rubygems.org unless the `Gemfile` gives it a
+  `source:`, `git:` or `path:`. It does not yet check owner changes, whether a release matches its
   git tag, or signed attestations.
 - **Fix first picks versions from the advisories.** The suggested version is the lowest one every advisory
   lists as fixed. It does not check that version for other advisories or for whether your other gems allow it:
@@ -628,4 +667,5 @@ exposure_audit's own code is MIT. It installs two tools as dependencies and runs
 | [bundler-audit](https://github.com/rubysec/bundler-audit) | [GPL-3.0-or-later](https://github.com/rubysec/bundler-audit/blob/master/COPYING.txt) | Free to use; it runs as its own program. |
 
 Advisory data is fetched when you run a scan and is not shipped with the gem: OSV.dev, NVD, CISA KEV, FIRST EPSS,
-endoflife.date, ruby-advisory-db and the npm registry each have their own terms of use.
+endoflife.date, ruby-advisory-db and the npm registry each have their own terms of use. The one list that ships with
+the gem is `popular_gems.txt`: the names of the 2,000 most downloaded gems, collected from bestgems.org.

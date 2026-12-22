@@ -69,10 +69,12 @@ module ExposureAudit
       checksums = {} # name (ruby platform only) => "sha256=<hex>", from Bundler 2.5+'s CHECKSUMS section
       section = nil
       current = nil
+      hosts = [] # of the section being read
       text.each_line do |line|
         line = line.chomp
         if line =~ /\A[A-Z][A-Z ]+\z/
           section = line.strip
+          hosts = []
           next
         end
         case section
@@ -81,7 +83,9 @@ module ExposureAudit
             name = Regexp.last_match(1)
             version = Regexp.last_match(2).sub(/-(x86|x64|arm|aarch|universal|java|mingw|mswin|darwin|linux|musl|ruby).*\z/, "")
             current = name
-            specs[name] ||= [version, [], section]
+            specs[name] ||= [version, [], section, hosts]
+          elsif line =~ %r{\A {2}remote: https?://([^/\s]+)}
+            hosts << GemNames.host_name(Regexp.last_match(1))
           elsif line =~ /\A {6}([^ (]+)/ && current
             specs[current][1] << Regexp.last_match(1)
           end
@@ -98,10 +102,10 @@ module ExposureAudit
       parents = Hash.new { |h, k| h[k] = [] }
       specs.each { |name, (_, deps, _)| deps.each { |d| parents[d] << name } }
       dev_only = dev_only_set(specs, direct, groups)
-      packages = specs.map do |name, (version, _, sec)|
+      packages = specs.map do |name, (version, _, sec, from)|
         Package.new(name: name, version: version, ecosystem: "RubyGems", lockfile: path, direct: direct.key?(name),
                     dev: dev_only.include?(name), parents: parents[name], origin: :lockfile,
-                    note: (sec == "GEM" ? nil : "#{sec.downcase} source"),
+                    note: (sec == "GEM" ? nil : "#{sec.downcase} source"), hosts: from,
                     integrity: (checksums[name] && checksums[name][0] == version ? checksums[name][1] : nil))
       end
       ruby = text[/^RUBY VERSION\s*\n\s*ruby ([\d.]+)/, 1]

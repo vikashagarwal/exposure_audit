@@ -41,6 +41,7 @@ module ExposureAudit
 
       manifests = Lockfiles.read_all(@source).reject { |m| @config.excluded?(m.path) }
       manifests.each { |m| notes << "#{m.path}: #{m.error}" if m.error }
+      gem_locks = manifests.select { |m| m.kind == :gemfile_lock } # gem_diff reads them even when the gems scan is off
       manifests = manifests.select { |m| wanted_manifest?(m) }
       if @config.scan?(:python) && @config["python"]["resolve"]
         added, note = Tools.python_resolve(@source, manifests, @config, log: @log)
@@ -142,7 +143,7 @@ module ExposureAudit
       end
 
       tool(:brakeman, scans, notes, findings) { Tools.brakeman(@source, @config, log: @log) } if @config.scan?(:brakeman)
-      gem_changes = @config.scan?(:gem_diff) ? gem_diff(manifests, scans, notes) : []
+      gem_changes = @config.scan?(:gem_diff) ? gem_diff(gem_locks, scans, notes) : []
 
       findings = merge(findings)
       enrich(findings, packages)
@@ -179,26 +180,41 @@ module ExposureAudit
     end
 
     # Gems added or updated since the base ref, each reviewed for risky changes (GemDiff).
-    def gem_diff(manifests, scans, notes)
+    def gem_diff(gem_locks, scans, notes)
+      if gem_locks.empty?
+        scans["gem_diff"] = "none found (no Gemfile.lock)"
+        return []
+      end
       base = @config.dig_s("gem_diff", "base") || (@source.ref.nil? && @source.git? ? "HEAD" : nil)
       unless base
         scans["gem_diff"] = "nothing to compare (set --base to review gem updates on #{@source.ref || 'this folder'})"
         return []
       end
-      changes = GemDiff.changes(@source, manifests, base)
+      opts = @config["gem_diff"]
+      changes, elsewhere = GemDiff.from_rubygems(GemDiff.changes(@source, gem_locks, base), Array(opts["mirrors"]))
+      skipped = ""
+      if elsewhere.any?
+        servers = elsewhere.flat_map(&:hosts).uniq.sort.first(3).join(", ")
+        skipped = ", #{elsewhere.size} from another gem server not reviewed"
+        notes << "gem_diff: not reviewed, as #{servers} is not rubygems.org: #{elsewhere.map(&:name).first(5).join(', ')}#{', ...' if elsewhere.size > 5}. If it mirrors rubygems.org, add it to gem_diff.mirrors."
+      end
       if changes.empty?
-        scans["gem_diff"] = "0 changed gems since #{base}"
+        scans["gem_diff"] = "0 changed gems since #{base}#{skipped}"
         return []
       end
+      changed = changes.map(&:name)
+      known = gem_locks.flat_map { |m| m.packages.map(&:name) }.uniq - changed
       max = @config["gem_diff"]["max_gems"].to_i
       if max.positive? && changes.size > max
+        changes = changes.partition { |c| c.from.nil? }.flatten(1) # new gems first: nobody has vetted them yet
         notes << "gem_diff: #{changes.size} gems changed since #{base}; only the first #{max} were reviewed (gem_diff.max_gems)."
         changes = changes.first(max)
       end
       @log.call("Gem updates: reviewing #{changes.size} changed gems since #{base}")
-      changes = GemDiff.review(changes, log: @log)
+      changes = GemDiff.review(changes, log: @log, known: known, allow: Array(opts["allow"]), mirrors: Array(opts["mirrors"]),
+                                        min_downloads: opts["min_downloads"])
       changes.select(&:error).each { |c| notes << "gem_diff: #{c.name} #{c.to} could not be reviewed: #{c.error}" }
-      scans["gem_diff"] = "#{changes.size} changed gems since #{base}, #{changes.count { |c| c.risk == 'high' }} high risk"
+      scans["gem_diff"] = "#{changes.size} changed gems since #{base}, #{changes.count { |c| c.risk == 'high' }} high risk#{skipped}"
       changes
     rescue Error => e
       notes << "gem_diff: #{e.message}"

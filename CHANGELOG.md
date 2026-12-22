@@ -1,8 +1,34 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 (2026-12-22)
 
+Why 0.5.0: the gem update review also checks the *names* of new gems, and a made-up or lookalike name makes a run fail. Nothing is removed; 0.4 configs, options and reports still work. To turn the name checks off for a gem, add it to `gem_diff.allow`; to only report, set `gem_diff.fail_on: none`. No slower: with an empty cache, on a busy machine, reviewing 13 changed gems took 14 s (0.4.0: 15 s) and 135 changed gems 33 s (0.4.0: 39 s), with the same findings.
+
+Added:
+
+- `gem_diff` checks gems that are new to the project by name, downloads and age. High risk: not on rubygems.org (a name an AI assistant made up, a typo, or a removed gem), a version that is not there (yanked), a name one letter or one separator away from one of the 2,000 most downloaded gems with under 100,000 downloads of its own, or under `gem_diff.min_downloads` (1000) downloads and first published less than 30 days ago. Medium: under `min_downloads` downloads, a name one letter away from a gem the project already uses, or a gem that is not on rubygems.org when the project also uses another gem server. One more rubygems.org request per new gem.
+- Gems added to the `Gemfile` since the base ref and not locked yet are reviewed too, at their latest version, so a wrong name is caught before `bundle install`. In JSON they have `pending: true`; every new gem has `downloads`.
+- Settings: `gem_diff.min_downloads`, `gem_diff.allow` (names you have checked) and `gem_diff.mirrors` (hosts of your own rubygems.org mirrors).
+- `script/update_popular_gems.rb` refreshes the shipped list of names (`lib/exposure_audit/popular_gems.txt`).
+
+Changed:
+
+- When more than `gem_diff.max_gems` gems changed, new gems are reviewed first.
+- A version that is not on rubygems.org is a high risk instead of "could not be reviewed".
+
+Fixed:
+
+- Gems locked to a private gem server were looked up on rubygems.org by name. They are now left out, with a note that names the server.
+- `--only gem_diff` (or `--skip gems`) read no `Gemfile.lock` and reported "0 changed gems".
+- Adding exposure_audit itself to a project was flagged as high risk, because the patterns it searches for matched its own source.
+- Ruby warnings with long backtraces on older Rubies (seen on 2.6) when several threads read their first `.gem` file at once.
+
+Docs:
+
+- SECURITY.md named 0.1.x as the supported version; it now says the latest release.
+- README: "New gems: made-up, mistyped and lookalike names", and the settings, limits and privacy rows that go with it.
 - README: a "Third-party licenses" section. exposure_audit is MIT; Brakeman (Brakeman Public Use License: commercial uses need a license) and bundler-audit (GPL-3.0-or-later) keep their own licenses, and how to leave Brakeman out.
+- README: "No AI needed": exposure_audit uses no AI model, account or API key and contacts no AI service.
 
 ## 0.4.0 (2026-12-21)
 

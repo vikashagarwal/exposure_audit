@@ -41,6 +41,8 @@ ruby -Ilib exe/exposure_audit scan path/to/app
 - Add a line to `CHANGELOG.md` under the next version for anything a user would notice.
 - Match the style of the code around your change: 2-space indent, double-quoted strings, methods under
   `private` indented one more level.
+- `lib/exposure_audit/popular_gems.txt` is generated: refresh it with `ruby script/update_popular_gems.rb` before a
+  release, do not edit it by hand.
 - CI runs every test on Ruby 2.3 to 4.0 on Linux, plus macOS and Windows. A pull request needs it green.
 
 ## Keep it working everywhere

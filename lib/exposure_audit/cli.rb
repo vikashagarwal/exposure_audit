@@ -76,7 +76,7 @@ module ExposureAudit
           p.banner = "Usage: exposure_audit [scan] [PATH] [options]\n\n" \
                      "Lists the open vulnerabilities the project's packages, runtimes and code are exposed to, and writes a report.\n\n"
           p.on("--ref REF", "Scan a git ref (e.g. origin/main) without checking it out") { |v| o[:ref] = v }
-          p.on("--base REF", "Review gems changed in Gemfile.lock since this git ref (default: HEAD for the working tree)") { |v| o[:base] = v }
+          p.on("--base REF", "Review gems added or changed since this git ref (default: HEAD for the working tree)") { |v| o[:base] = v }
           p.on("--config FILE", "Settings file (default: PATH/#{Config::FILE_NAME})") { |v| o[:config] = v }
           p.on("-o", "--output DIR", "Report folder (default: report.output from the config)") { |v| o[:output] = v }
           p.on("-f", "--format LIST", Array, "Report formats: html,md,json,sarif,cyclonedx,vex") { |v| o[:formats] = v }
@@ -168,7 +168,7 @@ module ExposureAudit
           risky = changes.select { |g| %w[high medium].include?(g.risk) }
           @out.puts "  Gem updates: #{changes.size} reviewed · high risk #{changes.count { |g| g.risk == 'high' }} · medium #{changes.count { |g| g.risk == 'medium' }}"
           risky.first(5).each do |g|
-            @out.puts "    #{g.risk.upcase.ljust(7)} #{g.name} #{g.from || '(new)'} -> #{g.to}: #{g.signals.first[:text]}"
+            @out.puts "    #{g.risk.upcase.ljust(7)} #{g.name} #{g.from || (g.pending ? '(in the Gemfile)' : '(new)')}#{g.to ? " -> #{g.to}" : ''}: #{g.signals.first[:text]}"
           end
         end
         if config

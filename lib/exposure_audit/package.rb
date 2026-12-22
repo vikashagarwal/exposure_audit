@@ -9,8 +9,9 @@ module ExposureAudit
   #   parents    names of the packages that depend on it, in the same lockfile
   #   origin     :lockfile, :vendored_gem or :vendored_js
   #   integrity  the lockfile's checksum, as written there ("sha512-<base64>", "sha256=<hex>"); only the SBOM uses it
+  #   hosts      the gem servers its Gemfile.lock section names (hosts only, no URLs); only GemDiff uses it
   Package = Compat.kw_struct(:name, :version, :ecosystem, :lockfile, :direct, :dev, :parents, :origin, :note,
-                             :integrity) do
+                             :integrity, :hosts) do
     def key
       "#{ecosystem}|#{name}|#{version}"
     end
@@ -18,6 +19,7 @@ module ExposureAudit
     def to_h
       h = super.merge(parents: Array(parents).first(10))
       h.delete(:integrity)
+      h.delete(:hosts)
       h
     end
   end
