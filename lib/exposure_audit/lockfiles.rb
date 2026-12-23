@@ -65,6 +65,7 @@ module ExposureAudit
 
     def parse_gemfile_lock(text, path, source)
       specs = {} # name => [version, deps]
+      constraints = Hash.new { |h, k| h[k] = [] } # name => [[parent (nil: the Gemfile), its version, "~> 2.0"], ...]
       direct = {}
       checksums = {} # name (ruby platform only) => "sha256=<hex>", from Bundler 2.5+'s CHECKSUMS section
       section = nil
@@ -86,11 +87,15 @@ module ExposureAudit
             specs[name] ||= [version, [], section, hosts]
           elsif line =~ %r{\A {2}remote: https?://([^/\s]+)}
             hosts << GemNames.host_name(Regexp.last_match(1))
-          elsif line =~ /\A {6}([^ (]+)/ && current
+          elsif line =~ /\A {6}([^ (]+)(?: \(([^)]+)\))?/ && current
             specs[current][1] << Regexp.last_match(1)
+            constraints[Regexp.last_match(1)] << [current, specs[current][0], Regexp.last_match(2)] if Regexp.last_match(2)
           end
         when "DEPENDENCIES"
-          direct[Regexp.last_match(1)] = true if line =~ /\A {2}([^ (!]+)/
+          if line =~ /\A {2}([^ (!]+)(?: \(([^)]+)\))?/
+            direct[Regexp.last_match(1)] = true
+            constraints[Regexp.last_match(1)] << [nil, nil, Regexp.last_match(2)] if Regexp.last_match(2)
+          end
         when "CHECKSUMS"
           # Platform builds (nokogiri (1.16.0-arm64-darwin)) have their own checksums: keep the plain one only.
           if line =~ /\A {2}([^ (]+) \(([^)]+)\) (sha256=[0-9a-f]{64})/
@@ -112,6 +117,7 @@ module ExposureAudit
       Manifest.new(path: path, kind: :gemfile_lock, packages: packages, unpinned: [], error: nil).tap do |m|
         m.define_singleton_method(:ruby_version) { ruby }
         m.define_singleton_method(:gem_groups) { groups }
+        m.define_singleton_method(:gem_constraints) { constraints }
       end
     end
 
@@ -264,6 +270,7 @@ module ExposureAudit
       root = data.dig("packages", "") || {}
       direct_prod = (root["dependencies"] || data["dependencies_root"] || {}).keys
       direct_dev = (root["devDependencies"] || {}).keys
+      constraints = {} # name => [[parent, its version, "^1.2.0"], ...] (npm 7 and newer lockfiles)
       packages = []
       if data["packages"]
         data["packages"].each do |key, info|
@@ -280,7 +287,12 @@ module ExposureAudit
         deps = {}
         data["packages"].each do |key, info|
           name = key.empty? ? nil : (info["name"] || key.split("node_modules/").last)
-          (info["dependencies"] || {}).keys.each { |d| (deps[d] ||= []) << name if name }
+          (info["dependencies"] || {}).each do |d, range|
+            next unless name
+
+            (deps[d] ||= []) << name
+            (constraints[d] ||= []) << [name, info["version"], range]
+          end
         end
         packages.each { |p| p.parents = (deps[p.name] || []).uniq }
       else
@@ -306,7 +318,9 @@ module ExposureAudit
         end
         walk.call(data["dependencies"], nil)
       end
-      Manifest.new(path: path, kind: :npm, packages: dedupe(packages), unpinned: [], error: nil)
+      Manifest.new(path: path, kind: :npm, packages: dedupe(packages), unpinned: [], error: nil).tap do |m|
+        m.define_singleton_method(:npm_constraints) { constraints }
+      end
     end
 
     def parse_yarn(text, path, source)
@@ -338,7 +352,10 @@ module ExposureAudit
         end
       end
       packages.each { |p| p.parents = parents[p.name].uniq }
-      Manifest.new(path: path, kind: :yarn, packages: dedupe(packages), unpinned: [], error: nil)
+      Manifest.new(path: path, kind: :yarn, packages: dedupe(packages), unpinned: [], error: nil).tap do |m|
+        berry = text =~ /^__metadata:/ ? true : false # yarn 2 and newer
+        m.define_singleton_method(:berry) { berry }
+      end
     end
 
     def parse_pnpm(text, path, source)

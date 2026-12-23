@@ -76,13 +76,14 @@ module ExposureAudit
           p.banner = "Usage: exposure_audit [scan] [PATH] [options]\n\n" \
                      "Lists the open vulnerabilities the project's packages, runtimes and code are exposed to, and writes a report.\n\n"
           p.on("--ref REF", "Scan a git ref (e.g. origin/main) without checking it out") { |v| o[:ref] = v }
-          p.on("--base REF", "Review gems added or changed since this git ref (default: HEAD for the working tree)") { |v| o[:base] = v }
+          p.on("--base REF", "Compare with this git ref: gems added or changed since it are reviewed (default: HEAD for the working tree), and --new-only counts what it did not have") { |v| o[:base] = v }
           p.on("--config FILE", "Settings file (default: PATH/#{Config::FILE_NAME})") { |v| o[:config] = v }
           p.on("-o", "--output DIR", "Report folder (default: report.output from the config)") { |v| o[:output] = v }
-          p.on("-f", "--format LIST", Array, "Report formats: html,md,json,sarif,cyclonedx,vex") { |v| o[:formats] = v }
-          p.on("--skip LIST", Array, "Turn scans off: #{Config::SCANS.join(',')}") { |v| o[:skip] = v }
+          p.on("-f", "--format LIST", Array, "Report formats: #{Config::FORMATS.join(',')}") { |v| o[:formats] = v }
+          p.on("--skip LIST", Array, "Turn scans off: #{Config::SCANS.join(',')}") { |v| o[:skip] = Array(o[:skip]) + v }
           p.on("--only LIST", Array, "Run only these scans") { |v| o[:only] = v }
           p.on("--fail-on SEVERITY", Config::SEVERITIES, "Exit 1 at or above: #{Config::SEVERITIES.join('|')}") { |v| o[:fail_on] = v }
+          p.on("--new-only", "With --fail-on: count only findings the --base ref did not have (without --base: not there on the last run)") { o[:new_only] = true }
           p.on("--brakeman-json FILE", "Use an existing Brakeman JSON result instead of running Brakeman") { |v| o[:brakeman_json] = v }
           p.on("--ruby VERSION", "Exact Ruby version, when the project pins only a line") { |v| o[:ruby] = v }
           p.on("--node VERSION", "Exact Node.js version, when the project pins only a line") { |v| o[:node] = v }
@@ -104,8 +105,11 @@ module ExposureAudit
 
         config = Config.load(root, o[:config])
         apply_options(config, o)
+        raise Error, "--new-only needs --fail-on SEVERITY (or fail_on in the config)" if config["fail_on_new_only"] && config.fail_on == "none"
+
         log = o[:quiet] ? nil : ->(msg) { @err.puts "  #{msg}" }
         result = Scanner.new(root, config, ref: o[:ref], log: log).run
+        compare_with_base(result, root, config, log)
         dir = File.expand_path(config["report"]["output"].to_s, root)
         files = Report.new(result, config).write(dir, Array(config["report"]["formats"]))
         result.history&.save(run_summary(result, o))
@@ -128,11 +132,28 @@ module ExposureAudit
           config.data["report"]["formats"] = o[:formats]
         end
         config.data["fail_on"] = o[:fail_on] if o[:fail_on]
+        config.data["fail_on_new_only"] = true if o[:new_only]
         config.data["brakeman"]["json_file"] = o[:brakeman_json] if o[:brakeman_json]
         config.data["runtimes"]["ruby"] = o[:ruby] if o[:ruby]
         config.data["runtimes"]["node"] = o[:node] if o[:node]
         config.data["report"]["history"] = false if o[:no_history]
         config.data["gem_diff"]["base"] = o[:base] if o[:base]
+      end
+
+      # Marks which of the findings that would fail the run the base ref already had.
+      def compare_with_base(result, root, config, log)
+        base = config.dig_s("gem_diff", "base")
+        return unless config["fail_on_new_only"] && base
+
+        result.compared = BaseCompare.mark(failing(result, config), root, config, base, result.notes, log: log)
+      end
+
+      # Open findings at or above fail_on.
+      def failing(result, config)
+        return [] if config.fail_on == "none"
+
+        limit = SEVERITY_ORDER.fetch(config.fail_on.upcase, 4)
+        result.open_findings.select { |f| f.severity_rank <= limit }
       end
 
       def run_summary(result, o)
@@ -159,9 +180,15 @@ module ExposureAudit
         if result.history && !result.history.first_run?
           @out.puts "  Since the last run: #{result.findings.count(&:is_new)} new, #{result.history.fixed.size} fixed"
         end
+        if (cmp = result.compared)
+          @out.puts "  Compared with #{cmp[:base]}: #{cmp[:new]} new, #{cmp[:known]} already there (#{config.fail_on} or above; only new ones fail the run)"
+        end
+        if (line = Remediation.end_of_life(result))
+          @out.puts "  #{line}"
+        end
         result.findings.reject(&:ignored).select { |f| f.malicious? || f.kev || (f.exposure && f.exposure[:verdict] == "Yes") }.first(10).each do |f|
           aff = f.affects.map { |a| "#{a[:package]} #{a[:version]}" }.uniq.first(2).join(", ")
-          @out.puts "    #{f.primary_id.ljust(20)} #{f.severity.ljust(9)} #{aff}#{f.malicious? ? '  MALICIOUS' : ''}#{f.kev ? '  KNOWN EXPLOITED' : ''}#{f.is_new ? '  NEW' : ''}"
+          @out.puts "    #{f.primary_id.ljust(20)} #{f.severity.ljust(9)} #{aff}#{f.malicious? ? '  MALICIOUS' : ''}#{f.kev ? '  KNOWN EXPLOITED' : ''}#{f.is_new ? '  NEW' : ''}#{f.in_base == false ? "  NOT IN #{result.compared[:base]}" : ''}"
         end
         changes = Array(result.gem_changes)
         unless changes.empty?
@@ -179,7 +206,12 @@ module ExposureAudit
           plan = Remediation.plan(result)
           unless plan.empty?
             @out.puts "  Fix first:"
-            plan.first(3).each { |r| @out.puts "    #{"#{r[:package]} #{r[:version]}".ljust(28)} #{r[:action]}" }
+            plan.first(3).each do |r|
+              @out.puts "    #{"#{r[:package]} #{r[:version]}".ljust(28)} #{r[:action]}"
+              how = r[:fixes].first
+              @out.puts "    #{' ' * 28} #{how[:command] ? "$ #{how[:command]}" : how[:note]}" if how
+              @out.puts "    #{' ' * 28} #{how[:note]}" if how && how[:command] && how[:note]
+            end
           end
         end
         result.notes.first(5).each { |n| @out.puts "  note: #{n[0, 200]}" }
@@ -192,11 +224,13 @@ module ExposureAudit
           limit = GemDiff::RISK_ORDER.fetch(risk, 0)
           return 1 if Array(result.gem_changes).any? { |g| GemDiff::RISK_ORDER.fetch(g.risk, 3) <= limit }
         end
-        threshold = config.fail_on
-        return 0 if threshold == "none"
+        found = failing(result, config)
+        return found.empty? ? 0 : 1 unless config["fail_on_new_only"]
+        return found.any? { |f| f.in_base == false } ? 1 : 0 if result.compared
+        # Nothing to compare with must not look like "nothing new".
+        raise Error, "--new-only has nothing to compare with: give --base REF, or keep the report folder between runs (this run is now saved there)" if result.history.nil? || result.history.first_run?
 
-        limit = SEVERITY_ORDER.fetch(threshold.upcase, 4)
-        result.open_findings.any? { |f| f.severity_rank <= limit } ? 1 : 0
+        found.any?(&:is_new) ? 1 : 0
       end
   end
 end

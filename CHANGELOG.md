@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.7.0 (2026-12-23)
+
+Why 0.7.0: new ways to run it (a GitHub Action, a Docker image), new options, and corrected answers, so a scan can list Ruby and Node.js findings that 0.6.0 missed, and a run with `fail_on` can fail on them. Nothing is removed; 0.6 configs, options and reports still work. To accept a finding, add its id under `ignore` in `.exposure_audit.yml`. About as fast: on two large Rails apps, without Brakeman and with the day's answers cached, 41–46 s and 37 s (0.6.0: 40 s and 37 s).
+
+Added:
+
+- **GitHub Action** (`uses: vikashagarwal/exposure_audit@v0.7.0`): a job summary, the findings marked on the files, a SARIF file, and on pull requests a comparison with the base commit. No Ruby setup needed.
+- **Docker image** (`ghcr.io/vikashagarwal/exposure_audit`, amd64 and arm64), without Brakeman because of its license; the README shows how to add it.
+- **`--new-only`** (`fail_on_new_only`): with `--fail-on`, only findings that the `--base` ref does not have fail the run or, without `--base`, those that were not there on the last run. With nothing to compare with, the run stops with status 2.
+- **Fix first says how**: the command for Bundler, npm, yarn, pnpm, bun, uv, Poetry or Pipenv, or the line to change, and what holds the package back when the Gemfile or another package does not allow the fixed version. In JSON, `how` in each `fix_first` row.
+- **End of life of Rails, Django and Python versions**, and a summary line for everything whose support has ended or ends within 90 days. CVEs for an exact Python version (NVD).
+- `--format summary`: one short Markdown page (`summary.md`) for a CI job or pull request.
+- A [live demo report](https://vikashagarwal.github.io/exposure_audit/demo/) of a made-up app (`script/demo_report.rb`).
+
+Fixed:
+
+- **Ruby and Node.js versions with known vulnerabilities showed 0 CVEs**, because NVD leaves many newer CVEs without the affected versions: Ruby 3.3.5 now shows 14 and Node.js 22.1.0 shows 52. Node.js's own list and the ruby-advisory-db are read as well as NVD.
+- **"No fixed version yet" for packages that had one**, when only bundler-audit or npm audit listed the fix, or when OSV.dev had the advisory without its fix.
+- **A second scan read the first one's report as part of the app** when the report folder was not in `.gitignore`, and could raise "Installed only, safe" to "Probably exposed".
+- A project that is not a Rails app got a "Not checked: brakeman" warning on every run. It now says there is nothing to check.
+- On a phone or a narrow window, wide tables stretched the whole HTML report. They now scroll on their own.
+- `scans.npm: false` still read `bun.lock`.
+- A second `--skip` replaced the first; now they add up.
+- For a Ruby or Node.js line that has ended, Fix first says to move to a supported version, not only to the line's last patch.
+
 ## 0.6.0 (2026-12-22)
 
 Why 0.6.0: it corrects answers that were wrong, so a scan can list findings that 0.5.0 missed, and a run with `fail_on` can fail on them. Nothing is removed; 0.5 configs, options and reports still work. To accept a finding, add its id under `ignore` in `.exposure_audit.yml`; to leave workflows out, set `scans.github_actions: false`. About as fast: on two large Rails apps, 47 s and 36 s with the day's answers cached (0.5.0: 44 s and 36 s).

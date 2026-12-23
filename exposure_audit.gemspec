@@ -12,15 +12,18 @@ Gem::Specification.new do |s|
     the project (Gemfile.lock, package-lock.json, yarn.lock, pnpm-lock.yaml, bun.lock, requirements*.txt,
     poetry.lock, Pipfile.lock, uv.lock) and what Rails asset pipelines load without one (import maps, CDN tags, asset gems, JavaScript
     libraries copied into the project or compiled into bundles), plus the GitHub Actions in its workflows (by
-    version tag, or by commit with the version in a comment), the pinned Ruby and Node.js versions, and the
-    database, cache, web server and base OS images in Dockerfiles and compose files.
-    Checks them against OSV.dev, NVD and endoflife.date, runs bundler-audit, npm audit and Brakeman, and marks
+    version tag, or by commit with the version in a comment), the pinned Ruby, Node.js and Python versions, the
+    Rails and Django versions' end of life, and the database, cache, web server and base OS images in Dockerfiles
+    and compose files.
+    Checks them against OSV.dev, NVD, Ruby's and Node.js's own advisories and endoflife.date, runs bundler-audit, npm audit and Brakeman, and marks
     what attackers already exploit (CISA KEV, EPSS) and malicious packages. Before a gem update is installed,
     compares the new version with the one before and flags risky changes: a native extension or RubyGems plugin
     appearing, decode-and-eval code, access to credential or AI-agent config files, new network or shell calls.
     A gem new to the project is flagged when its name is not on rubygems.org (made up by an AI assistant, or
     mistyped), is almost a well-known gem's, or has hardly any downloads.
-    Writes a report that says what to fix first and which scans ran (HTML, Markdown, JSON, SARIF), plus a
+    Writes a report that says what to fix first, with the command for each fix and what holds a package back, and
+    which scans ran (HTML, Markdown, JSON, SARIF). In CI, as a GitHub Action, Docker image or command, it can fail
+    only on what a pull request adds. Also writes a
     CycloneDX SBOM with checksums and the dependency graph, and a VEX with evidence.
     Rails 2.3 to 8.1, Ruby 2.3 to 4.0, macOS, Linux and Windows; your code never leaves the machine.
   DESC

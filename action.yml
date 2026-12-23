@@ -1,0 +1,43 @@
+name: Exposure Audit
+description: Lists the vulnerabilities a Rails app is really exposed to, says what to fix first, and reviews gem updates in pull requests
+author: Vikash Agarwal
+branding:
+  icon: shield
+  color: blue
+inputs:
+  path:
+    description: Folder to scan, inside the repository
+    default: "."
+  fail-on:
+    description: "Fail the job at or above this severity: none, low, moderate, high or critical"
+    default: none
+  new-only:
+    description: On pull requests, let fail-on count only findings the base branch does not have
+    default: "true"
+  base:
+    description: Git ref to compare with (default on a pull request is the commit it goes into)
+    default: ""
+  brakeman:
+    description: Check the app's own code with Brakeman too (installed from rubygems.org for the run)
+    default: "true"
+  skip:
+    description: "Scans to turn off, separated by commas (for example: npm_audit,services)"
+    default: ""
+  output:
+    description: Report folder, relative to path
+    default: exposure-audit-report
+outputs:
+  report:
+    description: The report folder (index.html, report.md, report.json, report.sarif)
+  sarif:
+    description: The SARIF file, for github/codeql-action/upload-sarif
+  open:
+    description: Number of open findings
+  really-exposed:
+    description: Number of open findings in code the app really uses
+  new:
+    description: Number of findings at or above fail-on that the base does not have (pull requests with new-only)
+runs:
+  using: docker
+  image: Dockerfile
+  entrypoint: /opt/exposure_audit/docker/action.rb

@@ -3,15 +3,26 @@
 require "date"
 
 module ExposureAudit
-  # The Ruby and Node.js versions the project pins, checked against NVD (CVEs whose affected version
-  # ranges include the exact version) and endoflife.date (end of security support, latest patch).
+  # The Ruby, Node.js and Python versions the project pins, checked against NVD (CVEs whose affected version
+  # ranges include the exact version) and endoflife.date (end of security support, latest patch), and the end
+  # of life of the Rails and Django versions it locks.
   module Runtimes
     NVD_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
     EOL_URL = "https://endoflife.date/api/%s.json"
     PRODUCTS = {
       "ruby" => { label: "Ruby", cpe: "cpe:2.3:a:ruby-lang:ruby", eol: "ruby", line: ->(v) { v.split(".")[0, 2].join(".") } },
-      "node" => { label: "Node.js", cpe: "cpe:2.3:a:nodejs:node.js", eol: "nodejs", line: ->(v) { Runtimes.node_line(v) } }
+      "node" => { label: "Node.js", cpe: "cpe:2.3:a:nodejs:node.js", eol: "nodejs", line: ->(v) { Runtimes.node_line(v) } },
+      "python" => { label: "Python", cpe: "cpe:2.3:a:python:python", eol: "python", line: ->(v) { v.split(".")[0, 2].join(".") } }
     }.freeze
+
+    # Frameworks read from the lockfiles, for their end of life; their CVEs are found as packages.
+    #   packages  the first of these in a lockfile gives the version
+    FRAMEWORKS = {
+      "rails" => { label: "Rails", eol: "rails", ecosystem: "RubyGems", packages: %w[rails railties actionpack] },
+      "django" => { label: "Django", eol: "django", ecosystem: "PyPI", packages: %w[django] }
+    }.freeze
+    # A support end this close is pointed out.
+    ENDS_SOON_DAYS = 90
 
     # Servers and base OS images the project runs in containers, as its Dockerfiles and compose files name them.
     #   images  image names that ship it (after docker.io/ and library/ are dropped)
@@ -59,9 +70,23 @@ module ExposureAudit
 
     module_function
 
-    # A runtime's or service's PRODUCTS / SERVICES entry.
+    # A runtime's, service's or framework's entry.
     def product(key)
-      PRODUCTS[key] || SERVICES[key]
+      PRODUCTS[key] || SERVICES[key] || FRAMEWORKS[key]
+    end
+
+    # One pin per framework version in the lockfiles, e.g. Pin(runtime: "rails", version: "8.0.4", where: ["Gemfile.lock"]).
+    def detect_frameworks(packages)
+      FRAMEWORKS.flat_map do |key, fw|
+        mine = packages.select { |p| p.ecosystem == fw[:ecosystem] && fw[:packages].include?(p.name.to_s.downcase) && p.version.to_s =~ /\A\d+\.\d/ }
+        firsts = mine.group_by(&:lockfile).values.map { |list| list.min_by { |p| fw[:packages].index(p.name.downcase) } }
+        firsts.group_by(&:version).map { |v, list| Pin.new(runtime: key, version: v, where: list.map(&:lockfile).uniq) }
+      end
+    end
+
+    # "3.12.4" from what a project writes for Python ("3.12.4", "python-3.12.4", "3.12-slim"); nil for "3" and PyPy.
+    def python_version(raw)
+      raw.to_s.strip[/\A(?:python-)?(\d+\.\d+(?:\.\d+)?)/, 1]
     end
 
     # "0.12.18" -> "0.12", "18.19.0" -> "18".
@@ -108,6 +133,13 @@ module ExposureAudit
           text = source.read(f).to_s
           add.call("ruby", text[/^ruby\s+(\S+)/, 1], f)
           add.call("node", node_version(text[/^node(?:js)?\s+(\S+)/, 1]), f)
+          add.call("python", python_version(text[/^python\s+(\S+)/, 1]), f)
+        when ".python-version" then add.call("python", python_version(source.read(f).to_s.lines.first), f)
+        when "runtime.txt" # Heroku: python-3.12.4
+          line = source.read(f).to_s.lines.first.to_s
+          add.call("python", python_version(line), f) if line.start_with?("python-")
+        when "Pipfile"
+          add.call("python", python_version(source.read(f).to_s[/^\s*python_(?:full_)?version\s*=\s*["']([\d.]+)["']/, 1]), f)
         when "Gemfile"
           add.call("ruby", source.read(f).to_s[/^\s*ruby\s+["']([\d.]+)["']/, 1], f)
         when "package.json"
@@ -124,13 +156,15 @@ module ExposureAudit
           text = source.read(f).to_s
           text.scan(/^FROM\s+(?:--\S+\s+)?(?:docker\.io\/)?(?:library\/)?ruby:(\d+(?:\.\d+){0,2})/i).each { |(v)| add.call("ruby", v, f) }
           text.scan(/^FROM\s+(?:--\S+\s+)?(?:docker\.io\/)?(?:library\/)?node:([\w.-]+)/i).each { |(v)| add.call("node", node_tag(v), f) }
+          text.scan(/^FROM\s+(?:--\S+\s+)?(?:docker\.io\/)?(?:library\/)?python:([\w.-]+)/i).each { |(v)| add.call("python", python_version(v), f) }
+          text.scan(/^(?:ENV|ARG)\s+PYTHON_VERSION[= ]v?(\d+\.\d+(?:\.\d+)?)/).each { |(v)| add.call("python", v, f) }
           text.scan(/setup_(\d+)\.x/).each { |(v)| add.call("node", v, f) }
           text.scan(/^(?:ENV|ARG)\s+NODE_VERSION[= ]v?(\d+(?:\.\d+){0,2})/).each { |(v)| add.call("node", v, f) }
           # Rails 7.1+ generated Dockerfile: ARG RUBY_VERSION=3.3.0 / FROM ruby:$RUBY_VERSION-slim
           text.scan(/^ARG\s+RUBY_VERSION=v?(\d+(?:\.\d+){0,2})/).each { |(v)| add.call("ruby", v, f) }
         when /\A(docker-)?compose.*\.ya?ml\z/
-          source.read(f).to_s.scan(/image:\s*["']?(?:docker\.io\/)?(?:library\/)?(ruby|node):([\w.-]+)/).each do |rt, v|
-            add.call(rt, rt == "node" ? node_tag(v) : v[/\A\d+(?:\.\d+){0,2}/], f)
+          source.read(f).to_s.scan(/image:\s*["']?(?:docker\.io\/)?(?:library\/)?(ruby|node|python):([\w.-]+)/).each do |rt, v|
+            add.call(rt, { "node" => node_tag(v), "python" => python_version(v) }.fetch(rt) { v[/\A\d+(?:\.\d+){0,2}/] }, f)
           end
         end
       end
@@ -227,7 +261,7 @@ module ExposureAudit
     end
 
     def eol_info(pin)
-      return service_eol(pin) if SERVICES[pin.runtime]
+      return service_eol(pin) if SERVICES[pin.runtime] || FRAMEWORKS[pin.runtime]
 
       prod = PRODUCTS[pin.runtime]
       line = pin.runtime == "ruby" ? pin.version.split(".")[0, 2].join(".") : prod[:line].call(pin.version)
@@ -244,17 +278,23 @@ module ExposureAudit
       eol_date = eol.is_a?(String) ? (Date.parse(eol) rescue nil) : nil
       ended = eol == true || (eol_date && eol_date <= Date.today)
       { line: line, known: true, eol: eol_date&.to_s || (eol == true ? "yes" : "not announced"), ended: ended ? true : false,
-        latest: c["latest"], behind: pin.exact? && c["latest"] && Version.parse(c["latest"]) &&
+        days_left: days_left(eol_date), latest: c["latest"], behind: pin.exact? && c["latest"] && Version.parse(c["latest"]) &&
           Version.parse(pin.version) && Version.parse(c["latest"]) > Version.parse(pin.version) }
     rescue Error
       { line: line, known: false }
     end
 
-    # A service's support line: the longest endoflife.date cycle the version starts with ("8.0.36" -> "8.0"), or for
+    # Days until support ends; nil when it has ended or no date is known.
+    def days_left(date)
+      date && date > Date.today ? (date - Date.today).to_i : nil
+    end
+
+    # A service's (or framework's) support line: the longest endoflife.date cycle the version starts with ("8.0.36" -> "8.0"), or for
     # a pin that names only a major version ("8"), the newest cycle in it, which is what that image tag pulls today.
     def service_eol(pin)
-      prod = SERVICES[pin.runtime]
+      prod = product(pin.runtime)
       v = pin.version
+      full = pin.exact? || (FRAMEWORKS[pin.runtime] && v =~ /\A\d+(\.\d+){2,}/) # Rails security releases: 8.0.4.1
       cycles = Http.get_json(format(EOL_URL, prod[:eol]), cache_ttl: 86_400) || []
       c = cycles.select { |x| v == x["cycle"].to_s || v.start_with?("#{x['cycle']}.") }.max_by { |x| x["cycle"].to_s.size } ||
           cycles.find { |x| x["cycle"].to_s.start_with?("#{v}.") }
@@ -265,7 +305,7 @@ module ExposureAudit
       ended = eol == true || (eol_date && eol_date <= Date.today)
       latest = c["latest"]
       { line: c["cycle"].to_s, known: true, eol: eol_date&.to_s || (eol == true ? "yes" : "not announced"), ended: ended ? true : false,
-        latest: latest, behind: pin.exact? && latest && Version.parse(latest) && Version.parse(v) &&
+        days_left: days_left(eol_date), latest: latest, behind: full && latest && Version.parse(latest) && Version.parse(v) &&
           Version.parse(latest) > Version.parse(v) ? true : false }
     rescue Error
       { line: pin.version, known: false }
@@ -277,6 +317,8 @@ module ExposureAudit
       mine = Version.parse(version) or return nil
       major = version.split(".").first
       same = cycles.select { |x| x["cycle"].to_s.split(".").first == major && x["cycle"].to_s.include?(".") }
+      # A major version that is not listed at all (Rails 3) is older than the oldest line of the ones that are.
+      same = cycles.select { |x| x["cycle"].to_s =~ /\A\d+\.\d+\z/ } if same.empty? && cycles.none? { |x| x["cycle"].to_s == major }
       oldest = same.min_by { |x| Version.parse(x["cycle"].to_s) || Gem::Version.new("0") } or return nil
       return nil unless mine < Version.parse(oldest["cycle"].to_s)
 

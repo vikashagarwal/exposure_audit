@@ -12,7 +12,7 @@ module ExposureAudit
     SCANS = %w[gems npm python vendored_gems vendored_js bundled_js assets github_actions runtimes services gem_diff
                bundler_audit npm_audit exploits exposure brakeman].freeze
     GEM_DIFF_RISKS = %w[none low medium high].freeze
-    FORMATS = %w[html md json sarif cyclonedx vex].freeze
+    FORMATS = %w[html md json sarif cyclonedx vex summary].freeze
     SEVERITIES = %w[none low moderate high critical].freeze
 
     TEMPLATE = <<~YAML
@@ -31,7 +31,8 @@ module ExposureAudit
                               # CDN <script>/<link> tags, and JS/CSS inside asset gems (jquery-rails, bootstrap, ...)
         github_actions: true  # `uses: owner/repo@v1.2.3` (or `@<commit> # v1.2.3`) in .github/workflows against OSV.dev's
                               # GitHub Actions advisories
-        runtimes: true        # pinned Ruby and Node.js versions against NVD, plus end-of-life dates
+        runtimes: true        # pinned Ruby, Node.js and Python versions against NVD, plus end-of-life dates, and the
+                              # end of life of the Rails and Django versions in the lockfiles
         services: true        # database, cache, search and web server images (postgres, mysql, redis, nginx, ...)
                               # and base OS images (debian, ubuntu, alpine) in Dockerfiles and compose files:
                               # end-of-life dates, and NVD CVEs when the exact version is pinned
@@ -76,6 +77,7 @@ module ExposureAudit
       runtimes:
         ruby:                 # exact versions when the project only pins a line, e.g. "3.2.3"
         node:                 # e.g. "20.20.2"
+        python:               # e.g. "3.12.4"
                               # also for services pinned to a line only, e.g. postgresql: "16.4", redis: "7.2.5"
 
       paths:
@@ -89,7 +91,8 @@ module ExposureAudit
 
       report:
         formats: [html, md, json]       # also: sarif (for GitHub code scanning), cyclonedx (SBOM, sbom.cdx.json),
-                                        # vex (CycloneDX VEX with each finding's exposure, vex.cdx.json)
+                                        # vex (CycloneDX VEX with each finding's exposure, vex.cdx.json),
+                                        # summary (one short Markdown page for a CI job or pull request, summary.md)
         output: exposure-audit-report   # directory, relative to the project root
         full_package_list: true         # list every package checked, not only the vulnerable ones
         recent_days: 30                 # "newly published": advisories published in the last N days
@@ -97,6 +100,10 @@ module ExposureAudit
 
       # Exit with status 1 when an open, not-ignored finding is at or above this severity.
       fail_on: none   # none | low | moderate | high | critical
+
+      # Count only new findings for fail_on (--new-only): those the --base ref did not have or, without --base,
+      # those that were not there on the last run (history.json in the report folder).
+      fail_on_new_only: false
 
       # Scheduled runs. Off by default. Turn on, then run `exposure_audit schedule install`
       # (adds one line to your crontab for this project, or Task Scheduler tasks on Windows;
@@ -115,13 +122,14 @@ module ExposureAudit
                       "allow" => [], "mirrors" => [] },
       "npm_audit" => { "omit_dev" => false, "timeout_minutes" => 5 },
       "brakeman" => { "timeout_minutes" => 60, "json_file" => nil, "extra_args" => [] },
-      "runtimes" => { "ruby" => nil, "node" => nil },
+      "runtimes" => { "ruby" => nil, "node" => nil, "python" => nil },
       "paths" => { "exclude" => [] },
       "ignore" => [],
       "report" => { "formats" => %w[html md json], "output" => "exposure-audit-report", "full_package_list" => true,
                     "recent_days" => 30, "history" => true },
       "python" => { "resolve" => true, "timeout_minutes" => 5 },
       "fail_on" => "none",
+      "fail_on_new_only" => false,
       "schedule" => { "enabled" => false, "cron" => "0 8,18 * * *", "log" => "log/exposure_audit.log", "args" => [] }
     }.freeze
 

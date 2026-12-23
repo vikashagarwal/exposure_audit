@@ -21,10 +21,11 @@ module ExposureAudit
   #   kind        :package, :runtime or :code (Brakeman)
   #   affects     [{ package:, version:, ecosystem:, lockfile:, fixed_in:, origin: }]
   #   found_by    scanners that reported it: osv, bundler-audit, npm-audit, nvd, brakeman
+  #   in_base     true / false when it was compared with a base ref (BaseCompare), nil when it was not
   #   exposure    { verdict:, reason:, evidence: [[path, line, text]] }
   class Finding
     ATTRS = %i[id aliases kind title summary details severity score vector published modified references
-               affects found_by exposure ignored eol location confidence first_seen is_new recent kev epss].freeze
+               affects found_by exposure ignored eol location confidence first_seen is_new recent kev epss in_base].freeze
     attr_accessor(*ATTRS)
 
     def initialize(**kw)
@@ -60,7 +61,14 @@ module ExposureAudit
 
     def merge!(other)
       self.aliases = (all_ids + other.all_ids - [id]).uniq
-      other.affects.each { |a| affects << a unless affects.any? { |b| b.values_at(:package, :version, :lockfile) == a.values_at(:package, :version, :lockfile) } }
+      other.affects.each do |a|
+        same = affects.find { |b| b.values_at(:package, :version, :lockfile) == a.values_at(:package, :version, :lockfile) }
+        next affects << a unless same
+
+        # One database may know a fix the other does not list yet.
+        same[:fixed_in] = a[:fixed_in] if Array(same[:fixed_in]).empty?
+        same[:npm_audit_fix] ||= true if a[:npm_audit_fix]
+      end
       self.found_by = (found_by + other.found_by).uniq
       self.references = (references + other.references).uniq
       if other.severity_rank < severity_rank

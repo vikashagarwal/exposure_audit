@@ -126,10 +126,10 @@ module ExposureAudit
         log&.call("Brakeman: reading #{path}")
         return [parse_brakeman(JSON.parse(File.read(path, encoding: "UTF-8")), path), nil]
       end
-      bin = gem_bin("brakeman", "brakeman") or return [[], "Brakeman is not installed (it comes with this gem: reinstall exposure_audit)."]
       apps = rails_apps(source)
-      return [[], "Brakeman skipped: no config/application.rb anywhere, so this does not look like a Rails app."] if apps.empty?
+      return [[], nil, "none found: not a Rails app"] if apps.empty?
 
+      bin = gem_bin("brakeman", "brakeman") or return [[], "Brakeman is not installed (it comes with this gem: reinstall exposure_audit)."]
       timeout = config["brakeman"]["timeout_minutes"].to_i * 60
       with_tree(source) do |dir|
         findings = []
@@ -462,6 +462,7 @@ module ExposureAudit
             affects: (installed.empty? ? [nil] : installed).map do |ver|
               { package: name, version: ver || v["range"], ecosystem: "npm", lockfile: manifest.path, origin: :lockfile,
                 fixed_in: v["fixAvailable"].is_a?(Hash) ? ["#{v['fixAvailable']['name']}@#{v['fixAvailable']['version']}"] : [],
+                npm_audit_fix: v["fixAvailable"] ? true : false, # npm knows a fix, but does not always say which version
                 dev: Array(versions[name]).all? { |p| p.dev == true } ? true : nil }
             end,
             found_by: ["npm-audit"]

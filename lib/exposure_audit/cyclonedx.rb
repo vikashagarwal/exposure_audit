@@ -115,6 +115,8 @@ module ExposureAudit
           c[:properties] << { name: "exposure_audit:dependency", value: p.direct ? "direct" : "transitive" } unless p.direct.nil?
         end
         Array(@r.runtimes).each do |rt|
+          next if rt[:kind] == "framework" # already there, as a package
+
           label = rt[:label] || rt[:runtime]
           ref = self.class.purl(label, rt[:version], "runtime", label: label)
           type = rt[:kind] == "base OS image" ? "operating-system" : (rt[:kind] == "service" ? "application" : "platform")

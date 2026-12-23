@@ -23,6 +23,27 @@ jobs:
           bundler-cache: true
       - run: bundle exec rake test
 
+  # The GitHub Action and its Docker image, built from this commit and run on a small old Rails app.
+  action:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - id: audit
+        uses: ./
+        with:
+          path: test/fixtures/rails_versions/rails52
+          brakeman: "false"
+      - name: It found something and wrote its files
+        env:
+          OPEN: ${{ steps.audit.outputs.open }}
+          REPORT: ${{ steps.audit.outputs.report }}
+          SARIF: ${{ steps.audit.outputs.sarif }}
+        run: |
+          echo "open findings: $OPEN, report in $REPORT"
+          test "$OPEN" -gt 0
+          test -s "$REPORT/index.html"
+          test -s "$SARIF"
+
   # Ruby 2.3-2.5 run in the official Ruby images (hosted runners no longer offer them). The checkout
   # happens on the runner: GitHub's own actions need a newer glibc than the Ruby 2.3 image has. Minitest
   # ships with Ruby, so no bundle is needed.

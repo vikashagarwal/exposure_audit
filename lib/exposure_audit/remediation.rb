@@ -6,7 +6,8 @@ module ExposureAudit
   #   plan      one row per vulnerable package version (or runtime), in the order to fix them: the action
   #             (upgrade to the lowest version that fixes every advisory on it, remove a malicious package, or
   #             "no fix yet"), where it sits, how it is pulled in, and the three separate signals behind its
-  #             place in the list: severity, exploit activity (CISA KEV, EPSS) and exposure. Findings that are
+  #             place in the list: severity, exploit activity (CISA KEV, EPSS) and exposure. Its :fixes say how
+  #             (FixCommands): the command to run, or what to change by hand. Findings that are
   #             only installed (dev, test, build) are left out; they are in the full list.
   #   coverage  every scan, and whether it ran, was turned off, or failed, so an empty report is never read
   #             as "everything was checked" when a scan did not run.
@@ -32,16 +33,20 @@ module ExposureAudit
         f.affects.each do |a|
           key = [a[:ecosystem], a[:package], a[:version]]
           r = rows[key] ||= { rank: rank, package: a[:package].to_s, version: a[:version].to_s, ecosystem: a[:ecosystem].to_s,
-                              where: [], path: nil, advisories: [], targets: [], unfixed: 0,
+                              where: [], places: [], path: nil, advisories: [], targets: [], unfixed: 0, other_fix: [],
                               malicious: false, kev: nil, epss: nil, severity: f.severity, exposure: verdict(f),
                               reason: f.exposure ? f.exposure[:reason].to_s : "", evidence: [] }
           r[:where] << a[:lockfile].to_s unless a[:lockfile].to_s.empty?
+          r[:places] << a unless r[:places].any? { |x| x[:lockfile] == a[:lockfile] }
           r[:path] ||= path(a)
           next if r[:advisories].include?(f.primary_id)
 
           r[:advisories] << f.primary_id
-          target = lowest_fix(a[:version], a[:fixed_in])
-          target ? r[:targets] << target : r[:unfixed] += 1
+          target = lowest_fix(a[:version], a[:fixed_in], a[:package])
+          if target then r[:targets] << target
+          elsif (other = other_fix(a)) then r[:other_fix] << other
+          else r[:unfixed] += 1
+          end
           r[:malicious] ||= f.malicious?
           r[:kev] ||= f.kev
           r[:epss] = f.epss[:score] if f.epss && (r[:epss].nil? || f.epss[:score].to_f > r[:epss].to_f)
@@ -57,6 +62,7 @@ module ExposureAudit
         r[:where].uniq!
         r[:evidence] = r[:evidence].uniq.first(3)
         r[:action] = action(r, result)
+        r[:fixes] = FixCommands.for_row(r, result.manifests)
         r
       end
     end
@@ -96,6 +102,22 @@ module ExposureAudit
       coverage(result, config).select { |c| c[:state] == :failed }
     end
 
+    # "End of life: PostgreSQL 13 (2025-11-13) · ends soon: Rails 8.0 (2027-01-31)", nil when neither applies.
+    def end_of_life(result)
+      name = ->(rt) { "#{rt[:label]} #{rt[:eol][:line]}#{rt[:eol][:eol] =~ /\d/ ? " (#{rt[:eol][:eol]})" : ''}" }
+      known = Array(result.runtimes).select { |rt| rt[:eol] && rt[:eol][:known] }
+      over = known.select { |rt| rt[:eol][:ended] }.map(&name).uniq
+      soon = known.select { |rt| ends_soon?(rt[:eol]) }.map(&name).uniq
+      return nil if over.empty? && soon.empty?
+
+      [over.empty? ? nil : "End of life, no more security fixes: #{over.join(', ')}",
+       soon.empty? ? nil : "#{over.empty? ? 'Support ends' : 'support ends'} soon: #{soon.join(', ')}"].compact.join(" · ")
+    end
+
+    def ends_soon?(eol)
+      eol[:days_left] && eol[:days_left] <= Runtimes::ENDS_SOON_DAYS ? true : false
+    end
+
     def verdict(f)
       f.exposure ? f.exposure[:verdict] : "Needs review"
     end
@@ -116,8 +138,10 @@ module ExposureAudit
     end
 
     # The lowest listed fixed version above the installed one (fixes on several release lines: 11.4.9, 12.6.1).
-    def lowest_fix(current, fixed)
-      list = Array(fixed).map(&:to_s).reject(&:empty?)
+    # The scanners write a fix in different ways: "3.3.1" (OSV.dev), ">= 3.3.1" or "~> 2.10.3" (bundler-audit),
+    # "lodash >=4.17.21" (npm 6) and "lodash@4.17.21" (npm 7 and newer).
+    def lowest_fix(current, fixed, package = nil)
+      list = Array(fixed).map { |x| fix_version(x, package) }.compact
       return nil if list.empty?
 
       cur = version(current)
@@ -127,20 +151,50 @@ module ExposureAudit
       above.empty? ? nil : above.min_by(&:first).last
     end
 
+    # A listed fix that is not a version of this package to upgrade to: npm audit names the package to upgrade
+    # instead ("react-scripts@5.0.1"), or only says there is one.
+    def other_fix(a)
+      listed = Array(a[:fixed_in]).map(&:to_s).reject(&:empty?)
+      return a[:npm_audit_fix] ? "run npm audit fix" : nil if listed.empty?
+      return nil if listed.any? { |x| fix_version(x, a[:package]) } # below the installed version: not a fix for it
+
+      name, version = listed.first.match(/\A(@?[^@\s<>=~^]+)@(\S+)\z/)&.captures
+      name ? "upgrade #{name} to #{version}" : "take a version #{listed.first}"
+    end
+
+    # The version one listed fix starts at; nil when it names none, or names another package's version.
+    def fix_version(text, package = nil)
+      t = text.to_s.strip
+      if (m = t.match(/\A(@?[^@\s<>=~^]+)(?:@|\s+(?=[<>=~^\d]))(.+)\z/)) && m[1] !~ /\Av?\d/
+        return nil if package && m[1].casecmp(package.to_s) != 0
+
+        t = m[2].strip
+      end
+      floors = t.split(",").map { |part| part[/\A\s*(?:>=|~>|==?|\^|~)?\s*v?(\d[\w.+-]*)\s*\z/, 1] }.compact
+      floors.max_by { |v| version(v) || Gem::Version.new("0") }
+    end
+
     def action(r, result)
       return "Remove it: this package is malware. Then rotate the secrets of every machine that installed it." if r[:malicious]
 
       if r[:ecosystem] == "runtime"
         rt = Array(result.runtimes).find { |x| (x[:label] || x[:runtime]).to_s == r[:package] }
         latest = rt && rt[:eol] && rt[:eol][:latest]
+        if latest && rt[:eol][:ended]
+          return "Move to a supported version: #{rt[:eol][:line]} gets no more fixes (its last patch is #{latest})"
+        end
         return latest ? "Upgrade to #{latest} (the latest patch of its line)" : "Upgrade to a supported, patched release"
       end
       target = r[:targets].max_by { |x| version(x) || Gem::Version.new("0") }
       total = r[:advisories].size
-      if target && r[:unfixed].zero?
+      others = r[:other_fix].uniq.first(2).join(", ")
+      if target && r[:unfixed].zero? && others.empty?
         "Upgrade to #{target}#{total > 1 ? " (fixes all #{total})" : ''}"
       elsif target
-        "Upgrade to #{target} (fixes #{total - r[:unfixed]} of #{total}); no fix yet for the rest"
+        "Upgrade to #{target} (fixes #{r[:targets].size} of #{total}); " +
+          [others.empty? ? nil : "for the others, #{others}", r[:unfixed].zero? ? nil : "no fix yet for the rest"].compact.join("; ")
+      elsif !others.empty?
+        "#{others[0].upcase}#{others[1..-1]}#{r[:unfixed].zero? ? '' : '; no fix yet for the rest'}"
       else
         "No fixed version yet: replace it, or limit how the app uses it"
       end

@@ -10,7 +10,7 @@ calls them in order and returns a `Result`, which the reports are written from.
        │
  3 Packages      name · version · ecosystem · where it came from · direct or transitive · dev or runtime
        │
- 4 Advisories    OSV.dev, NVD, bundler-audit, npm audit, Brakeman
+ 4 Advisories    OSV.dev, NVD, Ruby's and Node.js's own lists, bundler-audit, npm audit, Brakeman
        │
  5 Findings      one per advisory, merged across scanners and ids (CVE, GHSA, RubySec, npm)
        │
@@ -36,7 +36,8 @@ Lookups send package names, versions and advisory ids, never code (see Privacy i
 | 2–3 | `lockfiles.rb` | Finds and parses every lockfile: `Gemfile.lock` (with `CHECKSUMS`), Rails 2 `config.gem`, vendored Rails and gems, `package-lock.json` v1–v3, `yarn.lock`, `pnpm-lock.yaml`, `bun.lock`, Python lockfiles, GitHub Actions workflows. Each package records its parents (who pulls it in) and its checksum. |
 | 2–3 | `vendored_js.rb` | JavaScript libraries copied into the project, found by their version banner; libraries inside built bundles and source maps. |
 | 2–3 | `assets.rb` | What Rails asset pipelines load without a lockfile: import-map pins, CDN `<script>`/`<link>` tags, the library inside asset gems. |
-| 2–3 | `runtimes.rb` | Ruby and Node.js pins, and server and base OS images in Dockerfiles and compose files; end of life from endoflife.date, CVEs from NVD. |
+| 2–3 | `runtimes.rb` | Ruby, Node.js and Python pins, the Rails and Django versions in the lockfiles, and server and base OS images in Dockerfiles and compose files; end of life from endoflife.date, CVEs from NVD. |
+| 4 | `runtime_advisories.rb` | CVEs of the pinned Ruby and Node.js from the projects' own lists (the ruby-advisory-db that bundler-audit downloads, and Node.js's security-wg), because NVD leaves many newer ones without version data. |
 | 4 | `osv.rb` | One OSV.dev batch query for every gem, npm and PyPI package, then each advisory's details (cached for a day). |
 | 4 | `github_actions.rb` | GitHub Actions: OSV.dev's whole advisory list for them (one zip, cached for a day), with the version ranges compared here, because OSV.dev's query by version does not answer for most of them. |
 | 4 | `tools.rb` | Brakeman, bundler-audit and npm audit, run as separate processes, their output read as findings. |
@@ -48,9 +49,12 @@ Lookups send package names, versions and advisory ids, never code (see Privacy i
 | 8 | `history.rb` | `history.json` in the report folder: what was open last time, so the report can say what is new and what was fixed. Ignores from the config are applied right after, in `Scanner#run`. |
 | 9 | `gem_diff.rb` | For each gem added or updated since `--base` (default `HEAD`), downloads the old and new `.gem` from rubygems.org, reads them with RubyGems' tar reader, and compares metadata and files for risky changes. Also takes gems just added to the `Gemfile`; gems locked to another gem server are left out (`from_rubygems`). |
 | 9 | `gem_names.rb` | For gems new to the project: is the name on rubygems.org, is it almost a well-known gem's (`popular_gems.txt`, refreshed with `script/update_popular_gems.rb`) or one of the project's, and has anyone downloaded it. |
+| 10 | `base_compare.rb` | `--new-only` with `--base`: scans the base ref for what is needed and marks which findings it already had. |
+| 10 | `fix_commands.rb` | The command or the line to change for each Fix first row, and what holds the package back, from the lockfiles alone. |
 | 10 | `remediation.rb` | **Fix first** (one action per vulnerable package, in priority order) and **What was checked** (every scan's status). |
 | 10 | `report.rb` | HTML (one self-contained page), Markdown, JSON, SARIF, `packages.csv`. |
 | 10 | `cyclonedx.rb` | CycloneDX 1.5 SBOM (components, hashes, dependency graph) and VEX (analysis state, justification, evidence). |
+| — | `Dockerfile`, `docker/run.rb`, `docker/action.rb`, `action.yml` | The Docker image and the GitHub Action (inputs, base commit, job summary, annotations). Not part of the gem. |
 | — | `cli.rb`, `config.rb`, `http.rb`, `schedule.rb`, `railtie.rb` | The command line, `.exposure_audit.yml`, HTTPS with retries and a cache, scheduled runs, the Rails rake task. |
 
 ## The order findings are listed in

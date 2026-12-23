@@ -1,12 +1,13 @@
 # frozen_string_literal: true
 
 require "time"
+require "pathname"
 
 module ExposureAudit
   # Runs every enabled scan over one project and returns a Result.
   class Scanner
     Result = Compat.kw_struct(:project, :source_label, :started_at, :finished_at, :config_path, :scans, :manifests,
-                              :packages, :findings, :runtimes, :notes, :history, :gem_changes) do
+                              :packages, :findings, :runtimes, :notes, :history, :gem_changes, :compared) do
       def open_findings
         findings.reject(&:ignored)
       end
@@ -28,7 +29,7 @@ module ExposureAudit
 
     def initialize(root, config, ref: nil, log: nil)
       @source = Source.new(root, ref: ref)
-      @source.exclude = Array((config["paths"] || {})["exclude"])
+      @source.exclude = Array((config["paths"] || {})["exclude"]) + own_report(config)
       @config = config
       @log = log || ->(_msg) { }
     end
@@ -117,6 +118,12 @@ module ExposureAudit
         pins = @config.scan?(:runtimes) ? Runtimes.detect(@source, manifests) : []
         services = @config.scan?(:services) ? Runtimes.detect_services(@source) : []
         pins = Runtimes.apply_overrides(pins + services, @config)
+        frameworks = @config.scan?(:runtimes) ? Runtimes.detect_frameworks(packages) : []
+        frameworks.each do |pin|
+          prod = Runtimes.product(pin.runtime)
+          runtimes << { runtime: pin.runtime, label: prod[:label], kind: "framework", version: pin.version, where: pin.where, exact: false,
+                        eol: Runtimes.eol_info(pin), cves: 0, note: "End of life only: its CVEs are in Findings, under its packages." }
+        end
         pins.each do |pin|
           prod = Runtimes.product(pin.runtime)
           info = { runtime: pin.runtime, label: prod[:label], kind: Runtimes::SERVICES[pin.runtime] ? (prod[:os] ? "base OS image" : "service") : "runtime",
@@ -125,21 +132,26 @@ module ExposureAudit
             info[:exact] = false
             info[:note] = "End of life checked only: an OS image's CVEs are in its packages, which need an image scanner (trivy image)."
           elsif Runtimes.cve_checkable?(pin)
-            begin
-              found = Runtimes.nvd_findings(pin, log: @log)
-              found.each { |f| f.eol = info[:eol] }
-              findings.concat(found)
-              info[:cves] = found.size
-            rescue Error => e
-              notes << "NVD lookup for #{pin.runtime} #{pin.version} failed: #{e.message}"
-              info[:error] = e.message
+            found = []
+            { "NVD" => Runtimes.method(:nvd_findings), "#{prod[:label]}'s own advisory list" => RuntimeAdvisories.method(:findings) }.each do |name, lookup|
+              begin
+                found.concat(lookup.call(pin, log: @log))
+              rescue Error, Psych::Exception => e
+                notes << "#{name}: lookup for #{prod[:label]} #{pin.version} failed: #{e.message}"
+                info[:error] = e.message
+              end
             end
+            found.each { |f| f.eol = info[:eol] }
+            info[:cves] = merge(found).size
+            findings.concat(found)
           else
             info[:note] = "Only the #{pin.version} line is pinned, so CVEs were not checked. Set runtimes.#{pin.runtime} in #{Config::FILE_NAME} to the exact version."
           end
           runtimes << info
         end
-        scans["runtimes"] = "#{pins.size - services.size} pinned versions" if @config.scan?(:runtimes)
+        if @config.scan?(:runtimes)
+          scans["runtimes"] = "#{pins.size - services.size} pinned versions#{frameworks.empty? ? '' : ", #{frameworks.size} framework#{frameworks.size == 1 ? '' : 's'}"}"
+        end
         scans["services"] = "#{services.size} image versions" if @config.scan?(:services)
       end
 
@@ -224,11 +236,21 @@ module ExposureAudit
     end
 
     private
+      # The last run's report names every vulnerable package and file: read as the app's code, it would make them look used.
+      def own_report(config)
+        root = Pathname.new(@source.root)
+        folders = [Config::DEFAULTS["report"]["output"], config["report"]["output"]].map { |d| File.expand_path(d.to_s, @source.root) }
+        folders.uniq.map { |d| Pathname.new(d).relative_path_from(root).to_s }.reject { |d| d.start_with?("..") }
+               .flat_map { |d| Report::FILES.map { |f| d == "." ? f : "#{d}/#{f}" } }
+      rescue ArgumentError # another drive on Windows
+        []
+      end
+
       def wanted_manifest?(m)
         case m.kind
         when :gemfile_lock then @config.scan?(:gems)
         when :gemspec then @config.scan?(:vendored_gems)
-        when :npm, :yarn, :pnpm then @config.scan?(:npm)
+        when :npm, :yarn, :pnpm, :bun then @config.scan?(:npm)
         when :requirements, :poetry, :pipfile, :uv then @config.scan?(:python)
         when :github_actions then @config.scan?(:github_actions)
         else true
@@ -257,10 +279,11 @@ module ExposureAudit
       end
 
       def tool(name, scans, notes, findings)
-        found, note = yield
+        found, note, nothing_to_check = yield
         findings.concat(found)
         notes << note if note
-        scans[name.to_s] = note && found.empty? ? "not run / failed" : "#{found.size} advisories"
+        scans[name.to_s] = nothing_to_check if nothing_to_check
+        scans[name.to_s] ||= note && found.empty? ? "not run / failed" : "#{found.size} advisories"
       rescue StandardError => e
         notes << "#{name} failed: #{e.class}: #{e.message[0, 200]}"
         scans[name.to_s] = "failed"

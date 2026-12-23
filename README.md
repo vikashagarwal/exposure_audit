@@ -21,17 +21,21 @@ changed** (a native extension, a RubyGems plugin, decode-and-eval code, credenti
 flags **new gems whose name does not exist or looks like a well-known gem's**. It writes a report that says what to
 fix first, which you can read, share or feed to CI, plus a CycloneDX SBOM and VEX for other security tools.
 
+**[See a live demo report](https://vikashagarwal.github.io/exposure_audit/demo/)**: a made-up Rails shop with old
+packages in it, nothing to install.
+
 Why it exists: [AI is making vulnerabilities arrive faster](https://www.linkedin.com/feed/update/urn:li:activity:7540376365594808320/)
 (LinkedIn post).
 
 ```
 $ exposure_audit
-exposure_audit 0.6.0 — /srv/shop (working tree on main (4f2c9a1d0be), with uncommitted changes)
+exposure_audit 0.7.0 — /srv/shop (working tree on main (4f2c9a1d0be), with uncommitted changes)
   1842 packages in 7 sources; scans: vendored_js, bundled_js, assets, osv, bundler_audit, npm_audit, runtimes, services, brakeman, gem_diff, exploits, exposure
   Open findings: 11 (critical 0, high 0, moderate 10, low 1)
   Really exposed: 3 · Probably exposed: 4 · Needs review: 2 · Installed only, safe: 2
   Malicious packages: 0 · Known exploited (CISA KEV): 1
   Since the last run: 1 new, 1 fixed
+  Support ends soon: Rails 8.0 (2027-01-31)
     CVE-2020-11023       MODERATE  jquery 3.4.1  KNOWN EXPLOITED
     CVE-2020-11022       MODERATE  jquery 3.4.1
     CVE-2019-8331        MODERATE  bootstrap 4.1.3  NEW
@@ -39,12 +43,14 @@ exposure_audit 0.6.0 — /srv/shop (working tree on main (4f2c9a1d0be), with unc
     MEDIUM  faraday-retry 2.2.1 -> 2.3.0: now makes network calls
   Fix first:
     jquery 3.4.1                 Upgrade to 3.5.0 (fixes all 2)
+                                 $ npm install jquery@3.5.0
     bootstrap 4.1.3              Upgrade to 4.3.1
+                                 Change the version in the URL to 4.3.1, and its integrity hash if it has one.
   Report: exposure-audit-report/index.html
 ```
 
 - [Quick start](#quick-start)
-- [New in 0.6.0](#new-in-060)
+- [New in 0.7.0](#new-in-070)
 - [Reviewing gem updates before you install them](#reviewing-gem-updates-before-you-install-them)
 - [What it checks](#what-it-checks)
 - [What it does not check](#what-it-does-not-check)
@@ -55,7 +61,7 @@ exposure_audit 0.6.0 — /srv/shop (working tree on main (4f2c9a1d0be), with unc
 - [The report](#the-report)
 - [Configuration: `.exposure_audit.yml`](#configuration-exposure_audityml)
 - [Scheduled runs](#scheduled-runs-off-by-default)
-- [CI](#ci)
+- [CI: GitHub Action, Docker, only new findings](#ci)
 - [Privacy: what leaves your machine](#privacy-what-leaves-your-machine)
 - [Limits](#limits)
 
@@ -82,20 +88,25 @@ exposure_audit 0.6.0 — /srv/shop (working tree on main (4f2c9a1d0be), with unc
    - Each finding carries three separate signals: **severity** (how bad the bug is), **exploit activity** (CISA KEV,
      EPSS: are attackers using it) and **exposure** (does this app use the vulnerable part).
 
-## New in 0.6.0
+## New in 0.7.0
 
-This release fixes answers that were wrong, so **a scan can list findings that 0.5.0 missed**. Nothing to change in
-your setup.
+Easier to run, says exactly how to fix things, and corrects two kinds of wrong answers, so **a scan can list Ruby and
+Node.js findings that 0.6.0 missed**. Nothing to change in your setup.
 
-- **GitHub Actions**: most vulnerable actions were reported as clean, because OSV.dev's lookup by version does not
-  answer for them. Their version ranges are now compared on your machine, whatever the case of the action's name, and
-  the names of your actions are no longer sent anywhere.
-- **Actions pinned to a commit** were skipped without a word. The version in the comment beside the commit is now
-  used, and what cannot be checked is said ([details](#github-actions)).
-- **Python**: packages imported under another name (`import yaml` for pyyaml, `from PIL import Image` for pillow) are
-  recognised as used, and the function an advisory names is looked for in `.py` files, not only in JavaScript.
-- **Severity**: an advisory with only a CVSS 4.0 score gets that score and its severity instead of "UNRATED".
+- **[GitHub Action](#github-action)**: a few lines of YAML, no Ruby setup. The result shows in the pull request.
+- **[Docker image](#docker)**: run it without installing Ruby.
+- **Fail only on new findings**: with `--new-only`, a pull request answers for what it adds, not for what was open
+  before it ([details](#fail-only-on-new-findings)).
+- **The command for each fix**, such as `bundle update rack --conservative`, and what holds a package back when your
+  Gemfile or another package does not allow the fixed version ([Fix first](#fix-first)).
+- **End of life** of the Rails, Django and Python versions, with a line in the summary when support has ended or ends
+  within 90 days.
+- **Corrected: Ruby and Node.js versions with known holes showed 0 CVEs.** NVD leaves many newer ones without version
+  data. The projects' own advisory lists are now read as well.
+- **Corrected: "No fixed version yet"** for gems that did have a fix, when only bundler-audit listed it.
 
+0.6.0 corrected GitHub Actions that were reported as clean, Python packages imported under another name, and CVSS 4.0
+scores.
 0.5.0 added the name checks for new gems (made up, mistyped, lookalike, hardly any downloads), before `bundle lock` too.
 0.4.0 added the gem update review, Fix first, What was checked, clickable banners, and checksums, the dependency
 graph and evidence in the SBOM and VEX. 0.3.0 added known-exploited and EPSS flags, malicious packages, server and
@@ -116,7 +127,7 @@ Every source is found anywhere in the project, not only at the root. That includ
 | `bundled_js` | libraries compiled into built bundles and concatenated files: the license banners kept inside any `.js` file (read whole, not just its first 20 KB), and the library sources inside source maps (`*.js.map`), so a stale build that ships an older version than its lockfile is caught | OSV.dev, as the npm package |
 | `github_actions` | `uses: owner/repo@v1.2.3` and `uses: owner/repo@<commit> # v1.2.3` in `.github/workflows/*.yml` and `action.yml` ([details](#github-actions)) | OSV.dev's list of GitHub Actions advisories, compared on your machine |
 | `assets` | what a Rails asset pipeline loads without a lockfile: **import map pins** (`config/importmap.rb`, versions from the pin URL or the `# @1.2.3` comment), **CDN tags** (`<script src>`, `<link href>`, `javascript_include_tag` on jsDelivr, unpkg, cdnjs, code.jquery.com, Google Hosted Libraries, BootstrapCDN, esm.sh, jspm), and the **library inside asset gems** (`bootstrap`, `bootstrap-sass`, `jquery-rails`, `jquery-ui-rails`, `select2-rails`, `momentjs-rails`, ...) | OSV.dev, as the npm package |
-| `runtimes` | the Ruby and Node.js versions the project pins: `.ruby-version`, `.rvmrc`, `.nvmrc`, `.node-version`, `.tool-versions`, `Gemfile` `ruby`, `Gemfile.lock` `RUBY VERSION`, `package.json` `engines` and `volta`, Dockerfile `FROM ruby:`/`FROM node:`/`ARG RUBY_VERSION=`, compose images; Node.js LTS codenames (`lts/hydrogen`, `node:gallium-alpine`) and lines (`18.x`, `^16.13.0`) too | NVD (CVEs for that exact version) and endoflife.date (end of support, latest patch) |
+| `runtimes` | the Ruby, Node.js and Python versions the project pins: `.ruby-version`, `.rvmrc`, `.nvmrc`, `.node-version`, `.tool-versions`, `Gemfile` `ruby`, `Gemfile.lock` `RUBY VERSION`, `package.json` `engines` and `volta`, Dockerfile `FROM ruby:`/`FROM node:`/`ARG RUBY_VERSION=`, compose images; Node.js LTS codenames (`lts/hydrogen`, `node:gallium-alpine`) and lines (`18.x`, `^16.13.0`) too. For Python: `.python-version`, `runtime.txt`, `.tool-versions`, `Pipfile`, `FROM python:`. Also the Rails and Django versions in the lockfiles, for their end of life | CVEs for that exact version: NVD, plus Node.js's own advisory list and, for Ruby, the ruby-advisory-db. endoflife.date (end of support, latest patch) |
 | `services` | the servers and base OS images the project runs in containers: `FROM` lines in Dockerfiles and `image:` lines in compose files. PostgreSQL (`postgres`, `postgis/postgis`), MySQL, MariaDB, Redis, Elasticsearch, MongoDB, Memcached, RabbitMQ and nginx, including their `bitnami/` images; Debian, Ubuntu and Alpine, also from the suffix of other images (`ruby:3.3-slim-bookworm`, `node:20-alpine3.19`). Reads `${VAR:-default}` tags; skips untagged and `latest` images | endoflife.date (end of support, latest patch). For an exact server version (`redis:7.2.4`), NVD CVEs too. OS images get end-of-life only: their CVEs are in their packages, which need an image scanner such as `trivy image` |
 | `gem_diff` | gems added or updated in each `Gemfile.lock` since a git ref (`--base`; `HEAD` when the working tree is scanned): the old and new `.gem` files, read as data; for new gems (also ones only in the `Gemfile` so far), the name, downloads and age | the version before it, a list of the most downloaded gem names that ships with this gem, and the gem's release history on rubygems.org ([below](#reviewing-gem-updates-before-you-install-them)) |
 | `bundler_audit` | `bundle-audit check --update` on every `Gemfile.lock` | ruby-advisory-db |
@@ -176,7 +187,7 @@ group :development do
 end
 ```
 
-To stay on one release line (new scans arrive in minor versions), pin it: `gem "exposure_audit", "~> 0.6.0"`.
+To stay on one release line (new scans arrive in minor versions), pin it: `gem "exposure_audit", "~> 0.7.0"`.
 
 Or on its own, without touching the app:
 
@@ -222,6 +233,7 @@ exposure_audit scan --base origin/main      # also review every gem changed in G
 exposure_audit scan --skip brakeman,npm_audit
 exposure_audit scan --only gems,npm         # just these (the exposure check is kept)
 exposure_audit scan --fail-on high          # exit 1 if anything high or critical is open
+exposure_audit scan --fail-on high --base origin/main --new-only   # only if origin/main did not have it
 exposure_audit scan --brakeman-json tmp/brakeman.json   # reuse a Brakeman result instead of running it
 exposure_audit scan --ruby 3.2.3 --node 20.20.2         # exact versions, when the project pins only a line
 exposure_audit init                          # write a commented .exposure_audit.yml to edit
@@ -232,12 +244,13 @@ exposure_audit help
 | Option | Meaning |
 |---|---|
 | `--ref REF` | read the files from a git ref (branch, tag, commit) instead of the working tree |
-| `--base REF` | review the gems changed in `Gemfile.lock` since this ref (default: `HEAD` when the working tree is scanned) |
+| `--base REF` | review the gems changed in `Gemfile.lock` since this ref (default: `HEAD` when the working tree is scanned); with `--new-only`, the ref to compare findings with |
 | `--config FILE` | settings file (default `.exposure_audit.yml` in the project) |
 | `-o, --output DIR` | report folder |
-| `-f, --format html,md,json,sarif,cyclonedx,vex` | report formats (`sarif` for GitHub code scanning, `cyclonedx` for an SBOM, `vex` for a CycloneDX VEX) |
+| `-f, --format html,md,json,sarif,cyclonedx,vex,summary` | report formats (`sarif` for GitHub code scanning, `cyclonedx` for an SBOM, `vex` for a CycloneDX VEX, `summary` for one short Markdown page) |
 | `--skip LIST` / `--only LIST` | turn scans off / run only these |
 | `--fail-on SEVERITY` | `none`, `low`, `moderate`, `high`, `critical` |
+| `--new-only` | with `--fail-on`: count only [new findings](#fail-only-on-new-findings) |
 | `--brakeman-json FILE` | use an existing `brakeman -f json` result |
 | `--ruby VERSION`, `--node VERSION` | exact runtime versions |
 | `--no-history` | do not read or write `history.json` |
@@ -253,7 +266,8 @@ bin/rails exposure_audit:init
 ```
 
 Exit status: `0` when nothing is at or above `fail_on` and no gem update is as risky as `gem_diff.fail_on`
-(high, by default), `1` when something is, `2` on an error (bad option, unknown ref, unreadable config).
+(high, by default), `1` when something is, `2` on an error (bad option, unknown ref, unreadable config, `--new-only` with nothing to
+compare with).
 
 ## Is the app really exposed?
 
@@ -293,8 +307,8 @@ exposure_audit                    # reviews every gem that changed since HEAD
 bundle install                    # once the review looks right
 ```
 
-In CI, compare a pull request with its target: `exposure_audit scan --base origin/main` (check out with
-`fetch-depth: 0` so the base ref exists).
+In CI, compare a pull request with its target: the [GitHub Action](#github-action) does it on its own; elsewhere,
+`exposure_audit scan --base origin/main` (check out with `fetch-depth: 0` so the base ref exists).
 
 For every gem added or moved to another version, both `.gem` files are downloaded from rubygems.org and read as
 data: nothing is installed, loaded or run. Each change gets a risk:
@@ -358,6 +372,7 @@ Written to `exposure-audit-report/` (configurable):
 | `report.sarif` | with `--format sarif`: SARIF 2.1.0, one result per finding and file, for GitHub code scanning (`github/codeql-action/upload-sarif`); ignored findings are marked suppressed |
 | `sbom.cdx.json` | with `--format cyclonedx`: a CycloneDX 1.5 SBOM of every package, runtime, server and base OS image found, with package URLs (purl), dev/runtime scope, the file each came from, each package's checksum from its lockfile (`hashes`: Gemfile.lock `CHECKSUMS`, and the `integrity` of package-lock, yarn v1, pnpm and bun) and the dependency graph (`dependencies`: the project's direct packages, and which package pulls in which) |
 | `vex.cdx.json` | with `--format vex`: a CycloneDX 1.5 VEX with each finding's verdict as its analysis state (below), its reason and up to three evidence lines (`detail`, and `exposure_audit:evidence` properties), so tools that read VEX (Dependency-Track, Trivy, Grype) stop re-flagging what is installed but not exposed. Its `affects` refs point into the SBOM written in the same run. Brakeman findings are about the app's own code, not a package, so they are left out |
+| `summary.md` | with `--format summary`: one short page for a CI job or pull request: counts, what is new, risky gem updates, what to fix first |
 | `packages.csv` | every package checked: name, version, ecosystem, source, direct/transitive, runtime/dev, vulnerable or not |
 | `history.json` | what was open at each run, so the next run can say what is new and what was fixed |
 
@@ -378,6 +393,9 @@ and really exposed, then by severity. Each row has:
 
 - **the action**: upgrade to the lowest version that fixes every advisory on it (for a library with fixes on
   several release lines, the one above what you have), remove a malicious package, or "no fixed version yet";
+- **how to do it**: the command for the lockfile's own tool (Bundler, npm, yarn, pnpm, bun, uv, Poetry, Pipenv), or the
+  line to change by hand. When your Gemfile or another package does not allow the fixed version, it says which one
+  ("Held back by sockjs 0.3.24 (needs websocket-driver ^0.7.4)"). Nothing is run for you;
 - **where it is** (lockfile or file) and **how it is pulled in** (direct, or through which packages);
 - **severity**, **exploit activity** (KNOWN EXPLOITED, EPSS) and **exposure** as three separate columns, with the
   reason and evidence lines;
@@ -430,7 +448,8 @@ scans:
                         # CDN <script>/<link> tags, and JS/CSS inside asset gems (jquery-rails, bootstrap, ...)
   github_actions: true  # `uses: owner/repo@v1.2.3` (or `@<commit> # v1.2.3`) in .github/workflows against OSV.dev's
                         # GitHub Actions advisories
-  runtimes: true        # pinned Ruby and Node.js versions against NVD, plus end-of-life dates
+  runtimes: true        # pinned Ruby, Node.js and Python versions against NVD, plus end-of-life dates, and the
+                        # end of life of the Rails and Django versions in the lockfiles
   services: true        # database, cache, search and web server images (postgres, mysql, redis, nginx, ...)
                         # and base OS images (debian, ubuntu, alpine) in Dockerfiles and compose files:
                         # end-of-life dates, and NVD CVEs when the exact version is pinned
@@ -475,6 +494,7 @@ brakeman:
 runtimes:
   ruby:                 # exact versions when the project only pins a line, e.g. "3.2.3"
   node:                 # e.g. "20.20.2"
+  python:               # e.g. "3.12.4"
                         # also for services pinned to a line only, e.g. postgresql: "16.4", redis: "7.2.5"
 
 paths:
@@ -488,7 +508,8 @@ ignore: []
 
 report:
   formats: [html, md, json]       # also: sarif (for GitHub code scanning), cyclonedx (SBOM, sbom.cdx.json),
-                                  # vex (CycloneDX VEX with each finding's exposure, vex.cdx.json)
+                                  # vex (CycloneDX VEX with each finding's exposure, vex.cdx.json),
+                                  # summary (one short Markdown page for a CI job or pull request, summary.md)
   output: exposure-audit-report   # directory, relative to the project root
   full_package_list: true         # list every package checked, not only the vulnerable ones
   recent_days: 30                 # "newly published": advisories published in the last N days
@@ -496,6 +517,10 @@ report:
 
 # Exit with status 1 when an open, not-ignored finding is at or above this severity.
 fail_on: none   # none | low | moderate | high | critical
+
+# Count only new findings for fail_on (--new-only): those the --base ref did not have or, without --base,
+# those that were not there on the last run (history.json in the report folder).
+fail_on_new_only: false
 
 # Scheduled runs. Off by default. Turn on, then run `exposure_audit schedule install`
 # (adds one line to your crontab for this project, or Task Scheduler tasks on Windows;
@@ -570,31 +595,106 @@ advisories. To schedule another way (whenever, sidekiq-cron, GitHub Actions `sch
 
 ## CI
 
+### GitHub Action
+
 ```yaml
 # .github/workflows/exposure-audit.yml
 name: exposure audit
 on:
   pull_request:
   schedule: [{ cron: "0 6 * * 1" }]
+permissions:
+  contents: read
 jobs:
   audit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }          # so --base can read the target branch
-      - uses: ruby/setup-ruby@v1
-        with: { bundler-cache: true }
-      - uses: actions/setup-node@v4
-      - run: >-
-          bundle exec exposure_audit scan --fail-on high --format html,md,json
-          ${{ github.base_ref && format('--base origin/{0}', github.base_ref) || '' }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/checkout@v7
+      - id: audit
+        uses: vikashagarwal/exposure_audit@v0.7.0
+        with:
+          fail-on: high
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: exposure-audit-report, path: exposure-audit-report }
 ```
 
-Run it under `bundle exec` after `bundle install` so it can read the library versions inside asset gems. On a
-pull request, `--base` reviews every gem the pull request adds or updates; a high-risk one fails the job.
+The job summary shows the counts, what is new, risky gem updates and what to fix first; the findings are also marked on
+the changed files. On a pull request the action compares with the commit it goes into: it reviews every gem the pull
+request adds or updates, and only **new** findings at or above `fail-on` fail the job. On other events, every open
+finding at or above `fail-on` counts.
+
+| Input | Default | Meaning |
+|---|---|---|
+| `path` | `.` | folder to scan |
+| `fail-on` | `none` | fail the job at or above this severity |
+| `new-only` | `true` | on pull requests, count only what the base does not have |
+| `base` | the pull request's base | git ref to compare with |
+| `brakeman` | `true` | check the app's own code too. Brakeman is installed from rubygems.org for the run and has [its own license](#third-party-licenses) |
+| `skip` | | scans to turn off, separated by commas |
+| `output` | `exposure-audit-report` | report folder, relative to `path` |
+
+Outputs: `report` (the folder), `sarif`, `open`, `really-exposed` and `new`. It runs on Linux runners and builds its
+image from the version you name, so pinning it to a commit pins everything of ours it runs:
+`vikashagarwal/exposure_audit@<commit> # v0.7.0`.
+
+To list the findings under the repository's **Security** tab (free for public repositories), add
+`security-events: write` to `permissions` and this step:
+
+```yaml
+      - uses: github/codeql-action/upload-sarif@v4
+        if: always()
+        with: { sarif_file: "${{ steps.audit.outputs.sarif }}" }
+```
+
+### Docker
+
+```bash
+docker run --rm -v "$PWD:/work" ghcr.io/vikashagarwal/exposure_audit
+```
+
+It takes the same options as the command: `... ghcr.io/vikashagarwal/exposure_audit scan --fail-on high`. The image has
+git, npm and pip, for amd64 and arm64. It leaves out **Brakeman**, whose license does not allow every use, so the app's
+own code is not checked. To add it, if its license suits you:
+
+```dockerfile
+FROM ghcr.io/vikashagarwal/exposure_audit:0.7.0
+RUN gem install --no-document brakeman -v "< 10"
+```
+
+### With the gem in your bundle
+
+```yaml
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }          # so --base can read the target branch
+      - uses: ruby/setup-ruby@v1
+        with: { bundler-cache: true }
+      - run: >-
+          bundle exec exposure_audit scan --fail-on high
+          ${{ github.base_ref && format('--base origin/{0} --new-only', github.base_ref) || '' }}
+```
+
+This way it can also read the library versions inside asset gems that it does not know by heart. `--format summary`
+writes `summary.md`, one short page for a job summary or a pull request comment in any CI.
+
+### Fail only on new findings
+
+An app with old findings cannot turn on `--fail-on high` without failing every run. With `--new-only`, only findings
+that were not there before count:
+
+```bash
+exposure_audit scan --fail-on high --base origin/main --new-only   # new since origin/main
+exposure_audit scan --fail-on high --new-only                      # new since the last run
+```
+
+- **With `--base`**, the base ref is scanned too, only for what the comparison needs. A finding is new when the base has
+  no advisory with that id on that package, so moving between two affected versions is not new, and an advisory
+  published today does not fail every open pull request. Brakeman runs on the base as well when its findings are in
+  question.
+- **Without `--base`**, it compares with the last run (`history.json` in the report folder). If there is none, the run
+  stops with status 2 instead of passing: "nothing to compare with" is not "nothing new".
+- Everything stays in the report; what is new is marked. A risky gem update still fails the run on its own
+  (`gem_diff.fail_on`).
 
 ## Privacy: what leaves your machine
 
@@ -606,7 +706,8 @@ requests go out:
 | `api.osv.dev` | package names, versions and ecosystems (RubyGems, npm, PyPI); advisory ids |
 | `osv-vulnerabilities.storage.googleapis.com` | nothing: OSV.dev's whole list of GitHub Actions advisories is downloaded (about 125 KB), only when the project has workflows with action versions |
 | `services.nvd.nist.gov` | the product and version (`ruby 3.2.3`, `node.js 20.20.2`, `redis 7.2.4`) |
-| `endoflife.date` | nothing but the product name (`ruby`, `nodejs`, `postgresql`, `debian`, ...) |
+| `raw.githubusercontent.com` | nothing: Node.js's own advisory list is downloaded, only when the project pins an exact Node.js version |
+| `endoflife.date` | nothing but the product name (`ruby`, `rails`, `nodejs`, `postgresql`, `debian`, ...) |
 | `www.cisa.gov` | nothing: the whole KEV catalog is downloaded (about 2 MB) |
 | `api.first.org` (EPSS) | the CVE ids of the findings, 100 per request |
 | npm registry (`npm audit`) | the lockfile's package names and versions, as `npm audit` always does |
@@ -649,7 +750,10 @@ treats a `.claude/` folder as tooling, like `scripts/` or `docs/`.
 - **Python import names.** A package is found in the code by the name Python imports it under: from a built-in list
   of common ones, from `.venv`, `venv` or `env` in the project, or else its own name. A package outside these that is
   imported under another name shows as "not imported directly" (Needs review), never as safe.
-- **Runtime CVEs depend on NVD.** A runtime CVE only appears once NVD has analysed it (applicability data).
+- **Runtime CVEs.** Ruby's and Node.js's come from their own advisory lists as well as NVD. Python's and the servers'
+  come from NVD only, which leaves many newer CVEs without version data, so a low count there is not a clean bill.
+  Once a version line has ended, new advisories no longer say whether it is affected: move off it. The Ruby list
+  often gives no severity; those findings are "UNRATED" and do not count for `fail_on`.
 - **Server images are read from the project's files.** A compose file may describe only local development
   while production runs a managed database or cache, so service findings are "Needs review". Images from a
   private registry (`registry.example.com/postgres:16`) are not recognised as the server they hold. A tag that
@@ -667,8 +771,9 @@ treats a `.claude/` folder as tooling, like `scripts/` or `docs/`.
   `source:`, `git:` or `path:`. It does not yet check owner changes, whether a release matches its
   git tag, or signed attestations.
 - **Fix first picks versions from the advisories.** The suggested version is the lowest one every advisory
-  lists as fixed. It does not check that version for other advisories or for whether your other gems allow it:
-  run the scan again after upgrading.
+  lists as fixed. It does not check that version for other advisories: run the scan again after upgrading. What holds a
+  package back is read from `Gemfile.lock` and npm's lockfile (npm 7 and newer); for the other lockfiles only the
+  command is given. A command may bring a newer version than the lowest fixed one, if your Gemfile allows it.
 
 ## Development
 
