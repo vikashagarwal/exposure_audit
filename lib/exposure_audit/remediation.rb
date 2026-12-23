@@ -87,7 +87,7 @@ module ExposureAudit
             [:failed, "did not run"]
           elsif value.to_s =~ /fail|not run/
             [:failed, value.to_s]
-          elsif value.to_s =~ /\A(none found|0 [a-z]|nothing to compare)/
+          elsif value.to_s =~ /\A(none found|0 (?!advisories)[a-z]|nothing to compare)/
             [:none, value.to_s]
           else
             [:ran, value.to_s]

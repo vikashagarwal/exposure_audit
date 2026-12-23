@@ -10,11 +10,12 @@ module ExposureAudit
     # Scans that only describe findings, or compare with a base themselves.
     NOT_NEEDED = %w[gem_diff exploits exposure].freeze
 
-    # findings: the ones that would fail the run. Returns { base:, new:, known: } counts.
-    def mark(findings, root, config, base, notes, log: nil)
-      return { base: base, new: 0, known: 0 } if findings.empty?
+    # findings: the ones that would fail the run or, for a comment on a pull request, all (all: true).
+    # Returns { base:, new:, known:, all:, gaps: }.
+    def mark(findings, root, config, base, notes, log: nil, all: false)
+      return { base: base, new: 0, known: 0, all: all, gaps: [] } if findings.empty?
 
-      log&.call("Compared with #{base}: scanning it too, for #{findings.size} finding#{findings.size == 1 ? '' : 's'} that would fail the run")
+      log&.call("Compared with #{base}: scanning it too, for #{findings.size} finding#{findings.size == 1 ? '' : 's'}#{all ? '' : ' that would fail the run'}")
       settings = base_config(findings, config)
       result = Scanner.new(root, settings, ref: base).run
       gaps = Remediation.gaps(result, settings).map { |g| g[:scan] }
@@ -22,7 +23,7 @@ module ExposureAudit
       had = {}
       result.findings.each { |f| keys(f).each { |k| had[k] = true } }
       findings.each { |f| f.in_base = keys(f).any? { |k| had[k] } }
-      { base: base, new: findings.count { |f| !f.in_base }, known: findings.count(&:in_base) }
+      { base: base, new: findings.count { |f| !f.in_base }, known: findings.count(&:in_base), all: all, gaps: gaps }
     end
 
     # The same settings, without what the comparison does not need (Brakeman above all, unless its findings are in question).

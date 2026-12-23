@@ -18,7 +18,9 @@ module ExposureAudit
   #           tokens, or to AI coding-agent config files (.claude/, .cursor/, mcp.json, ...)
   #   medium  new network or shell calls where the old version had none; long encoded blobs; new executables;
   #           new runtime dependencies; the source/homepage moved; a release after 2+ years of silence; a gem
-  #           first published less than 30 days ago, or with few downloads
+  #           first published less than 30 days ago, or with few downloads; no tag in the source repository, or no
+  #           signature from its public build, when the versions before had one (high together with another of
+  #           these): see ReleaseSource
   #   low     a release less than 3 days old; a major version jump
   #
   # Nothing here is proof of malware: a "high" means read the diff before installing.
@@ -119,8 +121,9 @@ module ExposureAudit
     end
 
     # known: names of the gems the project already had. allow: new names that are fine.
-    def review(changes, log: nil, threads: 4, known: [], allow: [], mirrors: [], min_downloads: 1000)
-      opts = { known: known, allow: allow.map(&:to_s), mirrors: mirrors.map { |m| m.to_s.downcase }, min_downloads: min_downloads.to_i }
+    def review(changes, log: nil, threads: 4, known: [], allow: [], mirrors: [], min_downloads: 1000, release_source: false, notes: [])
+      opts = { known: known, allow: allow.map(&:to_s), mirrors: mirrors.map { |m| m.to_s.downcase }, min_downloads: min_downloads.to_i,
+               release_source: release_source, notes: notes }
       # Load these once, before the threads: loading them from several at once can fail or warn on older Rubies.
       GemNames.popular
       Gem.load_yaml if Gem.respond_to?(:load_yaml)
@@ -164,8 +167,25 @@ module ExposureAudit
       c.published = new_info && new_info["created_at"].to_s[0, 10]
       new_gem = read_gem(fetch(c.name, c.to))
       old_gem = c.from ? read_gem(fetch(c.name, c.from)) : nil
-      c.signals = (c.signals + signals(old_gem, new_gem, versions, c)).sort_by.with_index { |s, i| [RISK_ORDER[s[:level]], i] }
+      c.signals += signals(old_gem, new_gem, versions, c)
+      c.signals += release_signals(c, old_gem, new_gem, versions, opts) if old_gem && opts[:release_source]
+      c.signals = c.signals.sort_by.with_index { |s, i| [RISK_ORDER[s[:level]], i] }
       c.risk = risk_of(c.signals)
+      accept(c) if opts[:allow].include?("#{c.name} #{c.to}") && !%w[none low].include?(c.risk)
+    end
+
+    # "name version" in gem_diff.allow: someone read this one update. What was found stays in the report.
+    def accept(c)
+      c.risk = "low"
+      c.signals = [{ level: "low", id: :accepted, text: "accepted: #{c.name} #{c.to} is in gem_diff.allow", where: [] }] + c.signals
+    end
+
+    # A repository that cannot be read leaves the rest of the review as it is.
+    def release_signals(c, old_gem, new_gem, versions, opts)
+      ReleaseSource.signals(c.name, c.from, c.to, old_gem[:spec], new_gem[:spec], versions, c.signals)
+    rescue Error => e
+      opts[:notes] << "gem_diff: how #{c.name} #{c.to} was released could not be checked: #{e.message}"
+      []
     end
 
     def risk_of(signals)
@@ -217,7 +237,8 @@ module ExposureAudit
       Gem::Package::TarReader.new(StringIO.new(bytes)).each do |entry|
         case entry.full_name
         when "metadata.gz"
-          spec = Gem::Specification.from_yaml(Zlib::GzipReader.new(StringIO.new(entry.read)).read)
+          # UTF-8 whatever the locale: under cron there is none.
+          spec = Gem::Specification.from_yaml(Zlib::GzipReader.new(StringIO.new(entry.read)).read.force_encoding(Encoding::UTF_8))
         when "data.tar.gz"
           Gem::Package::TarReader.new(Zlib::GzipReader.new(StringIO.new(entry.read))).each do |f|
             next unless f.file?

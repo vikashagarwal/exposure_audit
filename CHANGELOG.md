@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.8.0 (2026-12-23)
+
+Why 0.8.0: new checks and new ways to run it in CI. Nothing is removed; 0.7 configs, options and reports still work. Two things can make a run fail that passed before: a gem update that was not released like the versions before it *and* does something new (high risk; `gem_diff.release_source: false` turns that check off, `gem_diff.allow: ["name 1.2.3"]` accepts one version), and gem updates that 0.7.0 could not read under cron. As fast: two large Rails apps without Brakeman take the same time (132–135 s and 47–48 s; 0.7.0: 139–141 s and 46–48 s). Reviewing 50 changed gems for the first time takes about 2 s more (14 s; 0.7.0: 12 s), and no more after that.
+
+Added:
+
+- **A comment on the pull request** (Action input `comment: true`, off by default): what the change adds, one row per package with its fix. One comment, updated on every push; none when there is nothing to say. A read-only token (a pull request from a fork) is a warning, not a failure.
+- **`exposure_audit init --ci`** writes `.github/workflows/exposure-audit.yml`, or `.gitlab/exposure-audit.yml` for GitLab. It never replaces a file you have.
+- **A README badge** with the number of really exposed findings: Action input `badge: true` (kept on its own branch, `exposure-audit-badge`), or `--format badge` anywhere.
+- **`gem_diff` checks how an update was released**: medium risk when it has no tag in the gem's source repository, or no signature from its public build on rubygems.org, and the versions before it had one. High when both are missing, or together with new network or shell calls, executables, encoded blobs or dependencies. On its own it is only medium because maintainers forget: the latest version of about 2 in 100 well-known gems has no tag. It asks github.com, gitlab.com or codeberg.org for the tag names, without `git` and without an account.
+- **`gem_diff.allow` accepts one version of a gem** (`"some_gem 1.2.3"`), whatever was found in it. The summary says so when an update is flagged.
+- `--format comment` (`comment.md`) and `--format badge` (`badge.svg`), for any CI.
+
+Fixed:
+
+- **On a machine without `git`, bundler-audit and the check of the Ruby version did not run**: a small Rails 5.2 app showed 30 findings instead of 50. The ruby-advisory-db is now downloaded without `git`.
+- **Gem updates could not be reviewed without a language setting** (`LANG`), as under cron, when the gem's metadata had a letter such as "é": "invalid byte sequence in US-ASCII". It was 25 of 323 updates tried.
+- "Checked with the database as last downloaded" was said even when there was none.
+- **"npm audit did not run" was reported for apps it has nothing to read in**: with only yarn, pnpm or bun lockfiles, with one of these beside a clean `package-lock.json`, or with no JavaScript packages and no `npm`. A scan that found "0 advisories" is now listed as checked, not as "nothing to check".
+
+Changed:
+
+- The Action's output `new` counts every new finding when `comment` is on, not only those at or above `fail-on`.
+
 ## 0.7.0 (2026-12-23)
 
 Why 0.7.0: new ways to run it (a GitHub Action, a Docker image), new options, and corrected answers, so a scan can list Ruby and Node.js findings that 0.6.0 missed, and a run with `fail_on` can fail on them. Nothing is removed; 0.6 configs, options and reports still work. To accept a finding, add its id under `ignore` in `.exposure_audit.yml`. About as fast: on two large Rails apps, without Brakeman and with the day's answers cached, 41–46 s and 37 s (0.6.0: 40 s and 37 s).

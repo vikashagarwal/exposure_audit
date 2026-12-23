@@ -26,7 +26,7 @@ calls them in order and returns a `Result`, which the reports are written from.
 ```
 
 Every step reads files only. Nothing is installed, loaded or run from the project or from a downloaded gem.
-Lookups send package names, versions and advisory ids, never code (see Privacy in the [README](../README.md)).
+Lookups send package names, versions, advisory ids and the public source addresses of updated gems, never code (see Privacy in the [README](../README.md)).
 
 ## The steps and their files
 
@@ -40,6 +40,7 @@ Lookups send package names, versions and advisory ids, never code (see Privacy i
 | 4 | `runtime_advisories.rb` | CVEs of the pinned Ruby and Node.js from the projects' own lists (the ruby-advisory-db that bundler-audit downloads, and Node.js's security-wg), because NVD leaves many newer ones without version data. |
 | 4 | `osv.rb` | One OSV.dev batch query for every gem, npm and PyPI package, then each advisory's details (cached for a day). |
 | 4 | `github_actions.rb` | GitHub Actions: OSV.dev's whole advisory list for them (one zip, cached for a day), with the version ranges compared here, because OSV.dev's query by version does not answer for most of them. |
+| 4 | `advisory_db.rb` | The ruby-advisory-db: updated with git by bundler-audit or, without git, downloaded as one archive into this gem's own cache. |
 | 4 | `tools.rb` | Brakeman, bundler-audit and npm audit, run as separate processes, their output read as findings. |
 | 5 | `cvss.rb`, `cvss4.rb` | The score from a CVSS 3.x or 4.0 vector, for advisories that give no rating or one below their score. |
 | 5 | `finding.rb` | A finding: ids, severity, CVSS, what it affects and where, fixed versions. `Scanner#merge` joins the same advisory found under different ids or by several scanners. |
@@ -49,12 +50,14 @@ Lookups send package names, versions and advisory ids, never code (see Privacy i
 | 8 | `history.rb` | `history.json` in the report folder: what was open last time, so the report can say what is new and what was fixed. Ignores from the config are applied right after, in `Scanner#run`. |
 | 9 | `gem_diff.rb` | For each gem added or updated since `--base` (default `HEAD`), downloads the old and new `.gem` from rubygems.org, reads them with RubyGems' tar reader, and compares metadata and files for risky changes. Also takes gems just added to the `Gemfile`; gems locked to another gem server are left out (`from_rubygems`). |
 | 9 | `gem_names.rb` | For gems new to the project: is the name on rubygems.org, is it almost a well-known gem's (`popular_gems.txt`, refreshed with `script/update_popular_gems.rb`) or one of the project's, and has anyone downloaded it. |
-| 10 | `base_compare.rb` | `--new-only` with `--base`: scans the base ref for what is needed and marks which findings it already had. |
+| 9 | `release_source.rb` | For each updated gem: does the version have a tag in its source repository (read over HTTPS as `git ls-remote --tags` does, no git needed) and a signature on rubygems.org, when the versions before it had them. |
+| 10 | `base_compare.rb` | `--new-only` or `--format comment` with `--base`: scans the base ref for what is needed and marks which findings it already had. |
 | 10 | `fix_commands.rb` | The command or the line to change for each Fix first row, and what holds the package back, from the lockfiles alone. |
 | 10 | `remediation.rb` | **Fix first** (one action per vulnerable package, in priority order) and **What was checked** (every scan's status). |
-| 10 | `report.rb` | HTML (one self-contained page), Markdown, JSON, SARIF, `packages.csv`. |
+| 10 | `report.rb` | HTML (one self-contained page), Markdown, JSON, SARIF, `packages.csv`, the CI summary, the pull request comment and the badge. |
 | 10 | `cyclonedx.rb` | CycloneDX 1.5 SBOM (components, hashes, dependency graph) and VEX (analysis state, justification, evidence). |
-| — | `Dockerfile`, `docker/run.rb`, `docker/action.rb`, `action.yml` | The Docker image and the GitHub Action (inputs, base commit, job summary, annotations). Not part of the gem. |
+| — | `Dockerfile`, `docker/run.rb`, `docker/action.rb`, `docker/github_api.rb`, `action.yml` | The Docker image and the GitHub Action (inputs, base commit, job summary, annotations; the comment and the badge, the only things it writes to GitHub). Not part of the gem. |
+| — | `ci_setup.rb` | `init --ci`: the workflow for GitHub and the job for GitLab. |
 | — | `cli.rb`, `config.rb`, `http.rb`, `schedule.rb`, `railtie.rb` | The command line, `.exposure_audit.yml`, HTTPS with retries and a cache, scheduled runs, the Rails rake task. |
 
 ## The order findings are listed in

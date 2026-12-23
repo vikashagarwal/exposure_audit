@@ -198,11 +198,10 @@ module ExposureAudit
       bin = gem_bin("bundler-audit", "bundle-audit") or return [[], "bundler-audit is not installed (it comes with this gem)."]
       findings = []
       errors = []
-      if config["bundler_audit"]["update"]
-        log&.call("bundler-audit: updating the ruby-advisory-db")
-        _o, e, st = run([RbConfig.ruby, bin, "update", "--quiet"], chdir: Dir.tmpdir, timeout: 180)
-        errors << "bundler-audit update failed (#{e.strip[0, 150]}); checked with the database as last downloaded" unless st == 0
-      end
+      problem = AdvisoryDb.update(bin, refresh: config["bundler_audit"]["update"], log: log)
+      return [[], problem] if problem && !AdvisoryDb.there?(AdvisoryDb.path)
+
+      errors << problem if problem
       ignores = Array(config["bundler_audit"]["ignore"]).map(&:to_s)
       manifests.select { |m| m.kind == :gemfile_lock }.each do |m|
         Dir.mktmpdir("exposure_audit_ba") do |dir|
@@ -212,7 +211,7 @@ module ExposureAudit
           File.write(File.join(dir, "Gemfile"), "")
           cmd = [RbConfig.ruby, bin, "check", "--gemfile-lock", "Gemfile.lock", "--format", "json", "--quiet"]
           cmd += ["--ignore", *ignores] unless ignores.empty?
-          out, err, st = run(cmd, chdir: dir, timeout: 300)
+          out, err, st = run(cmd, chdir: dir, timeout: 300, env: { "BUNDLER_AUDIT_DB" => AdvisoryDb.path })
           json = out[/\{.*\}/m]
           begin
             data = JSON.parse(json.to_s)
@@ -336,14 +335,15 @@ module ExposureAudit
     # ------------------------------------------------------------------ npm audit
 
     def npm_audit(source, manifests, config, log: nil)
+      locks = manifests.select { |m| m.kind == :npm }
+      others = manifests.count { |m| %i[yarn pnpm bun].include?(m.kind) }
+      osv_only = "npm audit only reads package-lock.json; #{others} yarn/pnpm/bun lockfile(s) were checked through OSV.dev only" if others.positive?
+      return [[], osv_only, "none found: no package-lock.json"] if locks.empty?
+
       npm = which("npm") or return [[], "npm audit skipped: npm is not on PATH."]
       findings = []
       errors = []
       timeout = config["npm_audit"]["timeout_minutes"].to_i * 60
-      locks = manifests.select { |m| m.kind == :npm }
-      skipped = manifests.count { |m| %i[yarn pnpm bun].include?(m.kind) }
-      return [[], nil] if locks.empty? && skipped.zero?
-
       version = npm_version(npm)
       major = version.to_s[/\A\d+/].to_i
       if version && major < 6
@@ -362,9 +362,10 @@ module ExposureAudit
         findings.concat(found)
         errors.concat(errs)
       end
-      errors << "npm audit only reads package-lock.json; #{skipped} yarn/pnpm/bun lockfile(s) were checked through OSV.dev only" if skipped.positive?
+      ran = "#{findings.size} advisories" if errors.empty? # so that the note about the other lockfiles is no failure
       log&.call("npm audit: #{findings.size} advisories")
-      [findings, errors.empty? ? nil : errors.join("; ")]
+      notes = errors + [osv_only].compact
+      [findings, notes.empty? ? nil : notes.join("; "), ran]
     end
 
     def npm_audit_one(source, m, npm, major, config, timeout, findings, errors, log)

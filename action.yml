@@ -23,6 +23,15 @@ inputs:
   skip:
     description: "Scans to turn off, separated by commas (for example: npm_audit,services)"
     default: ""
+  comment:
+    description: On pull requests, write what the change adds in one comment, kept up to date (needs pull-requests write permission)
+    default: "false"
+  badge:
+    description: "On the default branch, keep a README badge with the number of really exposed findings on the branch exposure-audit-badge (needs contents write permission)"
+    default: "false"
+  token:
+    description: Used only for the comment and the badge
+    default: ${{ github.token }}
   output:
     description: Report folder, relative to path
     default: exposure-audit-report
@@ -36,7 +45,7 @@ outputs:
   really-exposed:
     description: Number of open findings in code the app really uses
   new:
-    description: Number of findings at or above fail-on that the base does not have (pull requests with new-only)
+    description: Number of findings the base does not have (pull requests; at or above fail-on with new-only, every one with comment)
 runs:
   using: docker
   image: Dockerfile

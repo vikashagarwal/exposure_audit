@@ -70,9 +70,10 @@ module ExposureAudit
     end
 
     # Raw bytes (a .gem file), following up to 3 HTTPS redirects, never more than max_bytes. Nil on 404.
-    def get_bytes(url, max_bytes:, tries: 3)
+    # With a body it is a POST.
+    def get_bytes(url, max_bytes:, tries: 3, body: nil, headers: {})
       4.times do
-        result = fetch_bytes(url, max_bytes, tries)
+        result = fetch_bytes(url, max_bytes, tries, body, headers)
         return result unless result.is_a?(Array) # [:redirect, location]
 
         url = URI.join(url, result[1]).to_s
@@ -80,7 +81,7 @@ module ExposureAudit
       raise Error, "too many redirects from #{URI(url).host}"
     end
 
-    def fetch_bytes(url, max_bytes, tries)
+    def fetch_bytes(url, max_bytes, tries, body = nil, headers = {})
       uri = URI(url)
       raise Error, "refusing a non-HTTPS download: #{uri.host}" unless uri.scheme == "https"
 
@@ -91,8 +92,10 @@ module ExposureAudit
         http.use_ssl = true
         http.open_timeout = 15
         http.read_timeout = 120
-        req = Net::HTTP::Get.new(uri)
+        req = body ? Net::HTTP::Post.new(uri) : Net::HTTP::Get.new(uri)
         req["User-Agent"] = USER_AGENT
+        headers.each { |k, v| req[k] = v }
+        req.body = body if body
         out = nil
         name = File.basename(uri.path)
         http.request(req) do |res|
@@ -106,7 +109,7 @@ module ExposureAudit
               raise Error, "#{name} is over the #{max_bytes / 1_048_576} MB limit" if out.bytesize > max_bytes
             end
           when 301, 302, 303, 307, 308 then out = [:redirect, res["Location"].to_s]
-          when 404 then out = nil
+          when 401, 404 then out = nil # github.com says 401 for a repository that is gone or private
           when 403, 429, 500..599 then raise RetryableError, "HTTP #{res.code} from #{uri.host}"
           else raise Error, "HTTP #{res.code} from #{uri.host}"
           end

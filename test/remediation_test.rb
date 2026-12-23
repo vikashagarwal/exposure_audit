@@ -106,6 +106,9 @@ class RemediationTest < Minitest::Test
       assert_equal :failed, cov["exploits"][:state]
       assert_equal %w[npm_audit exploits], RM.gaps(r, config).map { |g| g[:scan] }
 
+      r.scans["bundler_audit"] = "0 advisories"
+      assert_equal :ran, RM.coverage(r, config).find { |c| c[:scan] == "bundler_audit" }[:state], "it ran and found nothing"
+
       r.scans["osv"] = "failed"
       assert_equal :failed, RM.coverage(r, config).find { |c| c[:scan] == "gems" }[:state], "a lockfile counts as unchecked when OSV.dev failed"
     end

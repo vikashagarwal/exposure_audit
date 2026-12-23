@@ -89,8 +89,8 @@ are themselves past their end of life: scan with a current Ruby where you can.
 
 It runs on macOS, Linux and Windows. On macOS and Ubuntu 24.04 the same project gives the same findings;
 the parts that work differently on Windows (line endings, finding `npm.cmd` and `py.exe`, unpacking a git
-ref, Task Scheduler) have their own tests. It needs `git`, plus `npm`, `python3` with pip and `crontab` only
-for the scans or scheduling that use them. Each one that is missing is skipped with a note that says what to
+ref, Task Scheduler) have their own tests. `git` is needed for `--ref`, `--base` and the gem update
+review; `npm`, `python3` with pip and `crontab` only for the scans or scheduling that use them. Each one that is missing is skipped with a note that says what to
 install.
 
 On Ubuntu or Debian, with the system Ruby:

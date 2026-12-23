@@ -12,7 +12,7 @@ module ExposureAudit
     SCANS = %w[gems npm python vendored_gems vendored_js bundled_js assets github_actions runtimes services gem_diff
                bundler_audit npm_audit exploits exposure brakeman].freeze
     GEM_DIFF_RISKS = %w[none low medium high].freeze
-    FORMATS = %w[html md json sarif cyclonedx vex summary].freeze
+    FORMATS = %w[html md json sarif cyclonedx vex summary comment badge].freeze
     SEVERITIES = %w[none low moderate high critical].freeze
 
     TEMPLATE = <<~YAML
@@ -52,7 +52,11 @@ module ExposureAudit
         fail_on: high         # exit 1 when a gem update is this risky: none | low | medium | high
         max_gems: 50          # review at most this many changed gems per run
         min_downloads: 1000   # a newly added gem with fewer downloads than this is flagged (0 = never)
-        allow: []             # new gems you have checked: their names and download counts are not flagged
+        allow: []             # what you have checked: "name" for a new gem (its name and download count are
+                              # then not flagged), "name 1.2.3" for one version of a gem, whatever was found
+        release_source: true  # was the update released like the versions before it: a tag in its public source
+                              # repository (asks github.com, gitlab.com or codeberg.org for the tag names), and
+                              # a signature from its public build (rubygems.org)
         mirrors: []           # hosts of your own mirrors of rubygems.org (gems.example.com): gems locked to them
                               # are reviewed like rubygems.org ones. Gems from any other server are not reviewed
 
@@ -92,7 +96,8 @@ module ExposureAudit
       report:
         formats: [html, md, json]       # also: sarif (for GitHub code scanning), cyclonedx (SBOM, sbom.cdx.json),
                                         # vex (CycloneDX VEX with each finding's exposure, vex.cdx.json),
-                                        # summary (one short Markdown page for a CI job or pull request, summary.md)
+                                        # summary (one short Markdown page for a CI job, summary.md), comment (what a pull
+                                        # request adds, for a comment on it, comment.md), badge (for a README, badge.svg)
         output: exposure-audit-report   # directory, relative to the project root
         full_package_list: true         # list every package checked, not only the vulnerable ones
         recent_days: 30                 # "newly published": advisories published in the last N days
@@ -119,7 +124,7 @@ module ExposureAudit
       "scans" => SCANS.map { |s| [s, true] }.to_h,
       "bundler_audit" => { "update" => true, "ignore" => [] },
       "gem_diff" => { "base" => nil, "fail_on" => "high", "max_gems" => 50, "min_downloads" => 1000,
-                      "allow" => [], "mirrors" => [] },
+                      "allow" => [], "release_source" => true, "mirrors" => [] },
       "npm_audit" => { "omit_dev" => false, "timeout_minutes" => 5 },
       "brakeman" => { "timeout_minutes" => 60, "json_file" => nil, "extra_args" => [] },
       "runtimes" => { "ruby" => nil, "node" => nil, "python" => nil },

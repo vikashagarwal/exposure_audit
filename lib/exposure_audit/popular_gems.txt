@@ -532,7 +532,6 @@ celluloid-io
 celluloid-pool
 celluloid-supervision
 centralized_ruby_logger
-cfn-nag
 cgi
 character_set
 charlock_holmes
@@ -1839,6 +1838,7 @@ sys-filesystem
 sys-proctable
 sys-uname
 sysexits
+syslog
 syslog-logger
 syslog_protocol
 sysrandom

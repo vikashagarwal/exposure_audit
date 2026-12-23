@@ -17,7 +17,10 @@ module ExposureAudit
 
     # HINT when one of these gem changes was flagged for its name, else nil.
     def hint(changes)
-      HINT if changes.any? { |c| Array(c.signals).any? { |s| IDS.include?(s[:id]) } }
+      return HINT if changes.any? { |c| Array(c.signals).any? { |s| IDS.include?(s[:id]) } }
+
+      update = changes.find { |c| c.from && c.risk == "high" && Array(c.signals).none? { |s| s[:id] == :yanked } }
+      update && "Read the update and it is fine? Add \"#{update.name} #{update.to}\" to gem_diff.allow in .exposure_audit.yml: only that version is accepted."
     end
 
     def popular

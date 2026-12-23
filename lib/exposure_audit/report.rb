@@ -10,7 +10,7 @@ module ExposureAudit
     include ERB::Util
 
     # Every file a run can leave in the report folder.
-    FILES = %w[index.html report.md report.json report.sarif sbom.cdx.json vex.cdx.json summary.md packages.csv history.json].freeze
+    FILES = %w[index.html report.md report.json report.sarif sbom.cdx.json vex.cdx.json summary.md comment.md badge.svg packages.csv history.json].freeze
 
     SEV_COLOR = { "CRITICAL" => "#8E0B0B", "HIGH" => "#C0392B", "MODERATE" => "#B9770E", "LOW" => "#2874A6", "UNRATED" => "#5A6473" }.freeze
     EXP_COLOR = { "Yes" => "#C0392B", "Likely" => "#B9770E", "Needs review" => "#7D3C98", "Unlikely" => "#2874A6" }.freeze
@@ -42,6 +42,8 @@ module ExposureAudit
         when "sarif" then written << out(dir, "report.sarif", JSON.pretty_generate(sarif))
         when "cyclonedx" then written << out(dir, "sbom.cdx.json", JSON.pretty_generate(cyclonedx.sbom))
         when "summary" then written << out(dir, "summary.md", summary_markdown)
+        when "comment" then written << out(dir, "comment.md", comment_markdown)
+        when "badge" then written << out(dir, "badge.svg", badge_svg)
         when "vex" then written << out(dir, "vex.cdx.json", JSON.pretty_generate(cyclonedx.vex))
         end
       end
@@ -321,7 +323,67 @@ module ExposureAudit
         md << "\n#{plan.size - SUMMARY_ROWS} more in the report.\n" if plan.size > SUMMARY_ROWS
         md << "\n"
       end
-      md << "exposure_audit #{VERSION}\n"
+      md << "#{FOOTER}\n"
+    end
+
+    HOME = "https://github.com/vikashagarwal/exposure_audit"
+    FOOTER = "Checked by [exposure_audit #{VERSION}](#{HOME})"
+    COMMENT_ROWS = 10
+
+    # What a pull request adds, for a comment on it: shorter than the summary, and it pings nobody.
+    def comment_markdown
+      fresh = @r.findings.select { |f| !f.ignored && f.in_base == false }
+      risky = gem_changes.select { |g| %w[high medium].include?(g.risk) }
+      md = +"### Exposure audit: #{comment_title(fresh, risky)}\n\n"
+      unless fresh.empty?
+        # One row per package (an old version brings dozens at once), or per place in the code; they are sorted, worst first.
+        rows = fresh.group_by { |f| f.kind == :code ? f.id : f.affects.first.values_at(:package, :version) }.values
+        md << "| New in | Findings | Is the app exposed? | Fix |\n|---|---|---|---|\n"
+        rows.first(COMMENT_ROWS).each do |list|
+          f = list.first
+          where = f.kind == :code ? f.location : "#{f.affects.first[:package]} #{f.affects.first[:version]}"
+          exposed = exposure_label(f)
+          exposed = "**#{exposed}**" if exposed == EXPOSURE_LABEL["Yes"]
+          marks = "#{' **MALICIOUS**' if list.any?(&:malicious?)}#{' **KNOWN EXPLOITED**' if list.any?(&:kev)}"
+          count = SEVERITY_ORDER.keys.map { |s| [list.count { |x| x.severity == s }, s.downcase] }.reject { |n, _| n.zero? }.map { |n, s| "#{n} #{s}" }.join(", ")
+          md << "| #{code(where)} | #{count}#{marks}<br>#{'First: ' if list.size > 1}[#{f.primary_id}](#{link(f)}) #{quiet(f.title.to_s[0, 100])} | #{exposed} | #{comment_fix(f)} |\n"
+        end
+        md << "\n#{rows.size - COMMENT_ROWS} more in the full results.\n" if rows.size > COMMENT_ROWS
+        md << "\n"
+      end
+      unless risky.empty?
+        md << "**Gem updates to check before installing**\n\n| Risk | Gem | Why |\n|---|---|---|\n"
+        risky.first(COMMENT_ROWS).each do |g|
+          md << "| #{g.risk == 'high' ? '**HIGH**' : g.risk} | #{code([g.name, g.from, g.from && g.to ? '→' : nil, g.to].compact.join(' '))} | #{quiet(g.signals.first(2).map { |x| x[:text] }.join('; '))} |\n"
+        end
+        md << "\n#{risky.size - COMMENT_ROWS} more in the full results.\n" if risky.size > COMMENT_ROWS
+        md << "\n"
+      end
+      missing = Array((@r.compared || {})[:gaps])
+      md << "#{missing.join(', ')} did not run on #{@r.compared[:base]}, so what only #{missing.size == 1 ? 'it finds' : 'they find'} counts as new here.\n\n" unless missing.empty?
+      md << "Not checked: #{quiet(gaps.map { |g| g[:scan] }.join(', '))}.\n\n" unless gaps.empty?
+      md << "The whole app: **#{@counts[:by_exposure]['Yes']} really exposed**, #{@counts[:total]} open findings. #{FOOTER}.\n"
+    end
+
+    # For a README: the number of findings in code the app really uses.
+    def badge_svg
+      n = @counts[:by_exposure]["Yes"]
+      partly = gaps.any?
+      label = "exposure audit"
+      value = "#{n} really exposed#{partly ? ' (partly checked)' : ''}"
+      color = n.positive? || @counts[:malicious].positive? ? "#C0392B" : (partly ? "#9A6700" : "#2E7D32")
+      left, right = [label, value].map { |t| (t.size * 6.3).round + 12 }
+      text = lambda do |t, x, width|
+        %(<text x="#{x}" y="14" textLength="#{width - 12}" lengthAdjust="spacingAndGlyphs">#{h t}</text>)
+      end
+      <<~SVG
+        <svg xmlns="http://www.w3.org/2000/svg" width="#{left + right}" height="20" role="img" aria-label="#{h label}: #{h value}">
+          <title>#{h label}: #{h value}</title>
+          <clipPath id="r"><rect width="#{left + right}" height="20" rx="3"/></clipPath>
+          <g clip-path="url(#r)"><rect width="#{left}" height="20" fill="#444"/><rect x="#{left}" width="#{right}" height="20" fill="#{color}"/></g>
+          <g fill="#fff" text-anchor="middle" font-family="Verdana,DejaVu Sans,sans-serif" font-size="11">#{text.call(label, left / 2.0, left)}#{text.call(value, left + right / 2.0, right)}</g>
+        </svg>
+      SVG
     end
 
     # ------------------------------------------------------------------ HTML
@@ -335,6 +397,35 @@ module ExposureAudit
         path = File.join(dir, name)
         File.binwrite(path, content)
         path
+      end
+
+      def comment_title(fresh, risky)
+        return "#{@counts[:by_exposure]['Yes']} really exposed, #{@counts[:total]} open findings" unless @r.compared || risky.any?
+
+        parts = []
+        parts << "#{fresh.size} new finding#{fresh.size == 1 ? '' : 's'}" if fresh.any?
+        parts << "#{risky.size} gem update#{risky.size == 1 ? '' : 's'} to check" if risky.any?
+        parts.empty? ? "nothing new in this change" : parts.join(", ")
+      end
+
+      # The Fix first row of the finding's package; a development-only package has none there.
+      def comment_fix(f)
+        return "" if f.kind == :code
+
+        row = plan.find { |r| f.affects.any? { |a| a[:package] == r[:package] && a[:version] == r[:version] } }
+        return fixed_text(f) == "—" ? "no fixed version yet" : "fixed in #{quiet(fixed_text(f))}" unless row
+
+        how = row[:fixes].first
+        "#{quiet(row[:action])}#{how && how[:command] ? "<br>#{code(how[:command])}" : ''}"
+      end
+
+      # Text from an advisory, a file or a package, inside a comment: no HTML, and "@name" must not notify anyone.
+      def quiet(text)
+        md_cell(text).gsub("<", "&lt;").gsub(/@(?=\w)/, "@<!-- -->")
+      end
+
+      def code(text)
+        "`#{md_cell(text.to_s.delete('`'))}`"
       end
 
       def md_cell(text)
@@ -381,7 +472,9 @@ module ExposureAudit
 
       def compared_text
         c = @r.compared
-        "Compared with #{c[:base]}, at #{@config.fail_on} severity or above: #{c[:new]} new, #{c[:known]} already there. Only new ones fail the run."
+        return "Compared with #{c[:base]}, at #{@config.fail_on} severity or above: #{c[:new]} new, #{c[:known]} already there. Only new ones fail the run." unless c[:all]
+
+        "Compared with #{c[:base]}: #{c[:new]} new, #{c[:known]} already there.#{" Only new ones at #{@config.fail_on} severity or above fail the run." if @config['fail_on_new_only']}"
       end
 
       # An ended line is no longer listed in new advisories, so its count must not read as "all clear".

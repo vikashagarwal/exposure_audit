@@ -7,7 +7,7 @@ module ExposureAudit
   # CVEs of the pinned Ruby and Node.js versions from the projects' own lists, next to NVD: NVD leaves many newer
   # CVEs without the affected versions, so on its own it can say 0 for a version with known holes.
   #   Node.js  github.com/nodejs/security-wg, vuln/core/index.json (a public file; nothing is sent)
-  #   Ruby     rubies/ruby in the ruby-advisory-db that bundler-audit keeps on this machine
+  #   Ruby     rubies/ruby in the ruby-advisory-db that bundler-audit uses too (AdvisoryDb)
   # Neither lists a version line any more once its support has ended.
   module RuntimeAdvisories
     NODE_URL = "https://raw.githubusercontent.com/nodejs/security-wg/main/vuln/core/index.json"
@@ -61,10 +61,11 @@ module ExposureAudit
     end
 
     def ruby_entries
-      dir = File.join(ENV["BUNDLER_AUDIT_DB"] || File.join(Gem.user_home, ".local", "share", "ruby-advisory-db"), "rubies", "ruby")
-      raise Error, "the ruby-advisory-db is not on this machine (the bundler_audit scan downloads it)" unless File.directory?(dir)
+      problem = AdvisoryDb.there?(AdvisoryDb.path) ? nil : AdvisoryDb.download # bundler_audit is turned off, or found no Gemfile.lock
+      dir = File.join(AdvisoryDb.path, "rubies", "ruby")
+      raise Error, problem || "no Ruby advisories in #{AdvisoryDb.path}" unless File.directory?(dir)
 
-      Dir[File.join(dir, "*.yml")].sort.map { |f| Compat.yaml_load(File.read(f, encoding: "UTF-8"), [Date]) }.select { |e| e.is_a?(Hash) }
+      AdvisoryDb.inside(dir).select { |f| f.end_with?(".yml") }.map { |f| Compat.yaml_load(File.read(f, encoding: "UTF-8"), [Date]) }.select { |e| e.is_a?(Hash) }
     end
 
     def build(pin, ids, title:, text:, severity:, fixed:, references:, by:, score: nil, published: nil)

@@ -225,7 +225,7 @@ module ExposureAudit
       end
       @log.call("Gem updates: reviewing #{changes.size} changed gems since #{base}")
       changes = GemDiff.review(changes, log: @log, known: known, allow: Array(opts["allow"]), mirrors: Array(opts["mirrors"]),
-                                        min_downloads: opts["min_downloads"])
+                                        min_downloads: opts["min_downloads"], release_source: opts["release_source"], notes: notes)
       changes.select(&:error).each { |c| notes << "gem_diff: #{[c.name, c.to].compact.join(" ")} could not be reviewed: #{c.error}" }
       scans["gem_diff"] = "#{changes.size} changed gems since #{base}, #{changes.count { |c| c.risk == 'high' }} high risk#{skipped}"
       changes

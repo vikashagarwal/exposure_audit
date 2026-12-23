@@ -185,6 +185,35 @@ exit 1
     [findings, note]
   end
 
+  def lockfile(kind)
+    ExposureAudit::Manifest.new(path: "x", kind: kind, packages: [], unpinned: [], error: nil)
+  end
+
+  def test_without_a_package_lock_there_is_nothing_to_check
+    path = ENV["PATH"]
+    ENV["PATH"] = "" # no npm either: it is not needed
+    config = ExposureAudit::Config.new
+    assert_equal [[], nil, "none found: no package-lock.json"], T.npm_audit(nil, [lockfile(:gemfile_lock)], config)
+    findings, note, status = T.npm_audit(nil, [lockfile(:yarn)], config)
+    assert_empty findings
+    assert_match(%r{1 yarn/pnpm/bun lockfile\(s\) were checked through OSV\.dev only}, note)
+    assert_equal "none found: no package-lock.json", status, "a yarn app's badge must not say partly checked"
+  ensure
+    ENV["PATH"] = path
+  end
+
+  def test_a_yarn_lock_beside_a_clean_package_lock_is_no_failure
+    with_fake_npm("6.14.18", { "advisories" => {} }) do
+      with_files("package.json" => "{}", "package-lock.json" => JSON.generate(V1)) do |src|
+        locks = [L.parse_npm(JSON.generate(V1), "package-lock.json", nil), lockfile(:yarn)]
+        findings, note, status = T.npm_audit(src, locks, ExposureAudit::Config.new)
+        assert_empty findings
+        assert_match(/OSV\.dev only/, note)
+        assert_equal "0 advisories", status
+      end
+    end
+  end
+
   def test_npm_5_has_no_audit
     with_fake_npm("5.6.0", {}) do |args|
       findings, note = audit(V1)

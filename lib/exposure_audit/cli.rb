@@ -3,7 +3,7 @@
 require "optparse"
 
 module ExposureAudit
-  # exposure_audit [scan] [PATH] [options] | init [PATH] | schedule install|remove|status [PATH] | version
+  # exposure_audit [scan] [PATH] [options] | init [--ci] [PATH] | schedule install|remove|status [PATH] | version
   class CLI
     def initialize(argv, out: $stdout, err: $stderr)
       @argv = argv.dup
@@ -31,6 +31,7 @@ module ExposureAudit
 
         Other commands:
           exposure_audit init [PATH]                     write a commented #{Config::FILE_NAME} to edit
+          exposure_audit init --ci[=github|gitlab] [PATH]   write the CI file that runs the scan on every pull request
           exposure_audit schedule install|remove|status [PATH]   scheduled runs (turn on schedule.enabled first)
           exposure_audit version
         TXT
@@ -38,8 +39,21 @@ module ExposureAudit
       end
 
       def cmd_init
-        force = @argv.delete("--force")
+        opts = {}
+        OptionParser.new do |o|
+          o.on("--force") { opts[:force] = true }
+          o.on("--ci[=SERVICE]") { |v| opts[:ci] = v || true }
+        end.parse!(@argv)
+        # `init --ci gitlab`: a service's name, unless there is a folder of that name.
+        opts[:ci] = @argv.shift if opts[:ci] == true && CiSetup::SERVICES.include?(@argv.first) && !File.directory?(@argv.first)
+        force = opts[:force]
         root = File.expand_path(@argv.shift || ".")
+        raise Error, "no such directory: #{root}" unless File.directory?(root)
+
+        if opts[:ci]
+          CiSetup.new(root, opts[:ci] == true ? nil : opts[:ci]).write(force: force).each { |line| @out.puts line }
+          return 0
+        end
         path = File.join(root, Config::FILE_NAME)
         raise Error, "#{path} already exists (use --force to overwrite)" if File.exist?(path) && !force
 
@@ -140,12 +154,13 @@ module ExposureAudit
         config.data["gem_diff"]["base"] = o[:base] if o[:base]
       end
 
-      # Marks which of the findings that would fail the run the base ref already had.
+      # Marks which findings the base ref already had: of those that would fail the run or, for a comment, of all.
       def compare_with_base(result, root, config, log)
         base = config.dig_s("gem_diff", "base")
-        return unless config["fail_on_new_only"] && base
+        all = Array(config["report"]["formats"]).include?("comment")
+        return unless base && (config["fail_on_new_only"] || all)
 
-        result.compared = BaseCompare.mark(failing(result, config), root, config, base, result.notes, log: log)
+        result.compared = BaseCompare.mark(all ? result.open_findings : failing(result, config), root, config, base, result.notes, log: log, all: all)
       end
 
       # Open findings at or above fail_on.
@@ -181,7 +196,7 @@ module ExposureAudit
           @out.puts "  Since the last run: #{result.findings.count(&:is_new)} new, #{result.history.fixed.size} fixed"
         end
         if (cmp = result.compared)
-          @out.puts "  Compared with #{cmp[:base]}: #{cmp[:new]} new, #{cmp[:known]} already there (#{config.fail_on} or above; only new ones fail the run)"
+          @out.puts "  Compared with #{cmp[:base]}: #{cmp[:new]} new, #{cmp[:known]} already there#{" (#{cmp[:all] ? 'only new ones at ' : ''}#{config.fail_on} or above#{cmp[:all] ? '' : '; only new ones'} fail the run)" if config['fail_on_new_only']}"
         end
         if (line = Remediation.end_of_life(result))
           @out.puts "  #{line}"
