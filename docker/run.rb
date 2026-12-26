@@ -4,6 +4,9 @@
 $LOAD_PATH.unshift File.expand_path("../lib", __dir__)
 require "exposure_audit"
 
+# As exe/exposure_audit does: without a language setting, reading a file with a letter such as "é" would fail.
+Encoding.default_external = Encoding::UTF_8
+
 # The mounted folder belongs to another user than the container's, which git refuses to read by default.
 # Told to the git commands of this run only: no file is written, so it works without a home folder too.
 def trust(dir)

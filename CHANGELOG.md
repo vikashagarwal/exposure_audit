@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.9.0 (2026-12-26)
+
+Why 0.9.0: verdicts change, and with them the counts, the badge and the VEX states. On 50 public Rails apps with 4,716 findings, "Really exposed" went from 1,186 to 774, "Probably exposed" from 2,642 to 2,412 and "Installed only, safe" from 888 to 1,530; 132 findings moved up, not down. The findings and their severities are the same, so `fail_on` fails on what it failed on before. Nothing is removed. One thing can stop a run that worked: a `--config` file that does not exist, which was ignored without a word.
+
+Fixed:
+
+- **"Really exposed" without a reason.** A name that an advisory mentions in passing counted as proof that the app uses the vulnerable code. On 50 public Rails apps, "the app's own code uses it" went from 731 findings to 154; of a random sample checked by hand, 46 of 54 are right, where almost none of 14 were. In detail:
+  - Ruby's and JavaScript's own classes (`File.join`, `Object.keys`), another library's classes, host and file names (`example.com`), error classes and option names used in examples (`config.headers`) no longer count.
+  - A common method (`Zip::File#read`) counts only in a file that names its class, a JavaScript name only in a file that imports the package, and `Net::IMAP` no longer matches `Net::IMAP::StringPrep`.
+  - `.yarn/` and other dot folders, test files and stories (`a.test.js`, `a.stories.tsx`) are not read as the app's code.
+- **Yarn and pnpm: packages that only development dependencies pull in were shown as shipping.** Their lockfiles mark only the direct ones. More build tools are known too (Storybook, Tailwind CSS, Vite plugins, webpack loaders and plugins, Shakapacker).
+- **Gems required under another name** (`require "zip"` for rubyzip) with `require: false` were "no require of it found".
+- **A wrong setting was ignored without a word**: a misspelt key, one in the wrong place (`exclude:` instead of `paths.exclude`), an `ignore` entry without `id:`, or an `until:` that is not a date. Each is now a note, with the setting you probably meant.
+- An empty section (`gem_diff:` with every line commented out) stopped the scan with a Ruby error. It now means the defaults; a list where settings belong is explained.
+- **The green banner "Nothing really exposed"** was shown above findings that are probably exposed, and on runs that failed. Green now means that nothing exposed was found; probably exposed findings get an amber one, and what a change adds to its base comes first, in red, with a filter.
+- "New since last run: 0" on a first run now says that it is the first run.
+
+Added:
+
+- **A comment on the GitLab merge request**, as on GitHub: one, kept up to date, none when the change adds nothing. It needs a token (`EXPOSURE_AUDIT_TOKEN`), since GitLab does not let a job write comments with its own; the README shows how to make one that can do little else. Files written by an earlier `init --ci=gitlab` keep working; run it again with `--force` to get the comment.
+- The reason now says that **"your code does not name it" does not mean safe** for Rack, Puma, Rails and other gems that work on every request.
+- `init --ci` says what makes a failed check stop the merge.
+
+Run time: the same, within 2 seconds of 0.8.0 on a large app (three runs of each, in turn).
+
 ## 0.8.0 (2026-12-23)
 
 Why 0.8.0: new checks and new ways to run it in CI. Nothing is removed; 0.7 configs, options and reports still work. Two things can make a run fail that passed before: a gem update that was not released like the versions before it *and* does something new (high risk; `gem_diff.release_source: false` turns that check off, `gem_diff.allow: ["name 1.2.3"]` accepts one version), and gem updates that 0.7.0 could not read under cron. As fast: two large Rails apps without Brakeman take the same time (132–135 s and 47–48 s; 0.7.0: 139–141 s and 46–48 s). Reviewing 50 changed gems for the first time takes about 2 s more (14 s; 0.7.0: 12 s), and no more after that.

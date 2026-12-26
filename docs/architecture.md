@@ -45,7 +45,7 @@ Lookups send package names, versions, advisory ids and the public source address
 | 5 | `cvss.rb`, `cvss4.rb` | The score from a CVSS 3.x or 4.0 vector, for advisories that give no rating or one below their score. |
 | 5 | `finding.rb` | A finding: ids, severity, CVSS, what it affects and where, fixed versions. `Scanner#merge` joins the same advisory found under different ids or by several scanners. |
 | 6 | `exploits.rb` | CISA KEV catalog and FIRST EPSS scores (cached for a day). OSV `MAL-` advisories are marked malicious in `Scanner#mark_malicious`. |
-| 7 | `exposure.rb` | The verdict for each finding: Really exposed, Probably exposed, Needs review, Installed only (with why: development/test/build environment, unused copy, tooling script). Looks for `require`/`import` lines, view and layout tags, and the code an advisory names. |
+| 7 | `exposure.rb` | The verdict for each finding: Really exposed, Probably exposed, Needs review, Installed only (with why: development/test/build environment, unused copy, tooling script). Looks for `require`/`import` lines, view and layout tags, and the code an advisory names, leaving out names that do not belong to the package (`own_names`). |
 | 7 | `python_modules.rb` | The names Python code imports a PyPI package by (`yaml` for pyyaml). |
 | 8 | `history.rb` | `history.json` in the report folder: what was open last time, so the report can say what is new and what was fixed. Ignores from the config are applied right after, in `Scanner#run`. |
 | 9 | `gem_diff.rb` | For each gem added or updated since `--base` (default `HEAD`), downloads the old and new `.gem` from rubygems.org, reads them with RubyGems' tar reader, and compares metadata and files for risky changes. Also takes gems just added to the `Gemfile`; gems locked to another gem server are left out (`from_rubygems`). |
@@ -57,8 +57,9 @@ Lookups send package names, versions, advisory ids and the public source address
 | 10 | `report.rb` | HTML (one self-contained page), Markdown, JSON, SARIF, `packages.csv`, the CI summary, the pull request comment and the badge. |
 | 10 | `cyclonedx.rb` | CycloneDX 1.5 SBOM (components, hashes, dependency graph) and VEX (analysis state, justification, evidence). |
 | — | `Dockerfile`, `docker/run.rb`, `docker/action.rb`, `docker/github_api.rb`, `action.yml` | The Docker image and the GitHub Action (inputs, base commit, job summary, annotations; the comment and the badge, the only things it writes to GitHub). Not part of the gem. |
+| — | `docker/gitlab.rb`, `docker/gitlab_api.rb` | What the GitLab job runs in that image: the scan and, with a token, the comment on the merge request. Not part of the gem. |
 | — | `ci_setup.rb` | `init --ci`: the workflow for GitHub and the job for GitLab. |
-| — | `cli.rb`, `config.rb`, `http.rb`, `schedule.rb`, `railtie.rb` | The command line, `.exposure_audit.yml`, HTTPS with retries and a cache, scheduled runs, the Rails rake task. |
+| — | `cli.rb`, `config.rb` (defaults, and warnings for keys that do nothing), `http.rb`, `schedule.rb`, `railtie.rb` | The command line, `.exposure_audit.yml`, HTTPS with retries and a cache, scheduled runs, the Rails rake task. |
 
 ## The order findings are listed in
 

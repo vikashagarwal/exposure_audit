@@ -8,7 +8,7 @@ Gem::Specification.new do |s|
   s.summary     = "Lists the vulnerabilities a Rails app is really exposed to, says what to fix first, and reviews new and updated gems before install"
   s.description = <<~DESC
     Finds every open vulnerability a Rails app is exposed to and says whether the app really uses the
-    vulnerable part (in its Ruby, JavaScript or Python code) or only has it installed. Reads every lockfile in
+    vulnerable part (in its Ruby, JavaScript or Python code, with the lines that show it) or only has it installed. Reads every lockfile in
     the project (Gemfile.lock, package-lock.json, yarn.lock, pnpm-lock.yaml, bun.lock, requirements*.txt,
     poetry.lock, Pipfile.lock, uv.lock) and what Rails asset pipelines load without one (import maps, CDN tags, asset gems, JavaScript
     libraries copied into the project or compiled into bundles), plus the GitHub Actions in its workflows (by
@@ -24,8 +24,8 @@ Gem::Specification.new do |s|
     mistyped), is almost a well-known gem's, or has hardly any downloads.
     Writes a report that says what to fix first, with the command for each fix and what holds a package back, and
     which scans ran (HTML, Markdown, JSON, SARIF). In CI, as a GitHub Action, Docker image or command, it can fail
-    only on what a pull request adds, and says so in one comment on it; `exposure_audit init --ci` writes the GitHub
-    or GitLab file. Also writes a README badge, a
+    only on what a pull or merge request adds, and says so in one comment on it; `exposure_audit init --ci` writes the
+    GitHub or GitLab file. Also writes a README badge, a
     CycloneDX SBOM with checksums and the dependency graph, and a VEX with evidence.
     Rails 2.3 to 8.1, Ruby 2.3 to 4.0, macOS, Linux and Windows; your code never leaves the machine.
   DESC

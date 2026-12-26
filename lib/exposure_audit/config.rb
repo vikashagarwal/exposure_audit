@@ -138,10 +138,13 @@ module ExposureAudit
       "schedule" => { "enabled" => false, "cron" => "0 8,18 * * *", "log" => "log/exposure_audit.log", "args" => [] }
     }.freeze
 
-    attr_reader :data, :path
+    # warnings: settings in the file that do nothing, in words. A misspelt key must not look like one that works.
+    attr_reader :data, :path, :warnings
 
     def self.load(root, path = nil)
       file = path || File.join(root, FILE_NAME)
+      raise Error, "no such settings file: #{path}" if path && !File.file?(path)
+
       raw = File.exist?(file) ? Compat.yaml_load(File.read(file, encoding: "UTF-8"), [Date]) || {} : {}
       raise Error, "#{file}: expected a mapping at the top" unless raw.is_a?(Hash)
 
@@ -152,8 +155,10 @@ module ExposureAudit
 
     def initialize(raw = {}, path = nil)
       @path = path
+      raw = sections(raw)
       @data = deep_merge(Marshal.load(Marshal.dump(DEFAULTS)), raw)
       validate!
+      @warnings = unknown_keys(raw) + unread_ignores
     end
 
     def scan?(name)
@@ -188,7 +193,7 @@ module ExposureAudit
 
     # { "CVE-…" => reason } for ignore entries still in force today.
     def ignores(today = Date.today)
-      Array(@data["ignore"]).each_with_object({}) do |e, out|
+      ignore_entries.each_with_object({}) do |e, out|
         next unless e.is_a?(Hash) && e["id"]
 
         until_date = e["until"].is_a?(Date) ? e["until"] : (Date.parse(e["until"].to_s) rescue nil)
@@ -214,6 +219,59 @@ module ExposureAudit
 
         bad = Array(@data.dig("report", "formats")).map(&:to_s) - FORMATS
         raise Error, "unknown report format(s): #{bad.join(', ')} (#{FORMATS.join(', ')})" if bad.any?
+      end
+
+      # A section left empty (all its lines commented out) means its defaults.
+      def sections(raw)
+        raw.each_with_object({}) do |(key, value), out|
+          section = DEFAULTS[key.to_s].is_a?(Hash)
+          next if section && value.nil?
+          raise Error, "#{key} in #{file_name} must hold settings, such as `#{DEFAULTS[key.to_s].keys.first}:`" if section && !value.is_a?(Hash)
+
+          out[key.to_s] = section ? value.map { |k, v| [k.to_s, v] }.to_h : value
+        end
+      end
+
+      def unknown_keys(raw)
+        raw.flat_map do |key, value|
+          if !DEFAULTS.key?(key) then [[key, nil]]
+          elsif DEFAULTS[key].is_a?(Hash) then (value.keys - known_keys(key)).map { |k| [k, key] }
+          else []
+          end
+        end.map do |key, section|
+          meant = suggestion(key, section)
+          "#{file_name}: `#{[section, key].compact.join('.')}` is not a setting, so it does nothing#{" (did you mean `#{meant}`?)" if meant}"
+        end
+      end
+
+      # runtimes takes the servers too (`postgresql: "16.4"`).
+      def known_keys(section)
+        DEFAULTS[section].keys + (section == "runtimes" ? Runtimes::SERVICES.keys : [])
+      end
+
+      # The same name in another section (`exclude` for `paths.exclude`), or one that is a typing mistake away.
+      def suggestion(key, section)
+        all = DEFAULTS.flat_map { |k, v| [k] + (v.is_a?(Hash) ? known_keys(k).map { |x| "#{k}.#{x}" } : []) }
+        near = all.sort_by { |x| x.start_with?("#{section}.") ? 0 : 1 }
+        near.find { |x| x.split(".").last == key } || near.find { |x| GemNames.similar?(x.split(".").last, key) }
+      end
+
+      def ignore_entries
+        @data["ignore"].is_a?(Hash) ? [@data["ignore"]] : Array(@data["ignore"])
+      end
+
+      def unread_ignores
+        ignore_entries.map do |e|
+          if !e.is_a?(Hash) || e["id"].to_s.empty?
+            "#{file_name}: an `ignore` entry without `id:` does nothing: #{e.is_a?(Hash) ? e.keys.join(', ') : "write `- id: #{e}`"}"
+          elsif e["until"] && !e["until"].is_a?(Date) && (Date.parse(e["until"].to_s) rescue nil).nil?
+            "#{file_name}: `until: #{e['until']}` for #{e['id']} is not a date (write 2027-01-31), so #{e['id']} is ignored without an end"
+          end
+        end.compact
+      end
+
+      def file_name
+        @path ? File.basename(@path) : FILE_NAME
       end
 
       def deep_merge(base, over)

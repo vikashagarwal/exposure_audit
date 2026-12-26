@@ -30,7 +30,7 @@ Why it exists: [AI is making vulnerabilities arrive faster](https://www.linkedin
 
 ```
 $ exposure_audit
-exposure_audit 0.8.0 — /srv/shop (working tree on main (4f2c9a1d0be), with uncommitted changes)
+exposure_audit 0.9.0 — /srv/shop (working tree on main (4f2c9a1d0be), with uncommitted changes)
   1842 packages in 7 sources; scans: vendored_js, bundled_js, assets, osv, bundler_audit, npm_audit, runtimes, services, brakeman, gem_diff, exploits, exposure
   Open findings: 11 (critical 0, high 0, moderate 10, low 1)
   Really exposed: 3 · Probably exposed: 4 · Needs review: 2 · Installed only, safe: 2
@@ -51,7 +51,7 @@ exposure_audit 0.8.0 — /srv/shop (working tree on main (4f2c9a1d0be), with unc
 ```
 
 - [Quick start](#quick-start)
-- [New in 0.8.0](#new-in-080)
+- [New in 0.9.0](#new-in-090)
 - [Reviewing gem updates before you install them](#reviewing-gem-updates-before-you-install-them)
 - [What it checks](#what-it-checks)
 - [What it does not check](#what-it-does-not-check)
@@ -74,6 +74,8 @@ exposure_audit 0.8.0 — /srv/shop (working tree on main (4f2c9a1d0be), with unc
    gem install exposure_audit
    ```
 
+   Or try it without installing, on Ruby 3.2 or newer: `gem exec exposure_audit`.
+
 2. **Run** it in the app's folder. It reads files only: it never boots the app or installs anything.
 
    ```bash
@@ -82,8 +84,8 @@ exposure_audit 0.8.0 — /srv/shop (working tree on main (4f2c9a1d0be), with unc
    ```
 
 3. **Read the result** in `exposure-audit-report/index.html`:
-   - The **banner** at the top says what matters most: a malicious package, a known-exploited advisory, a risky gem
-     update, or a scan that did not run. Click it to jump to those findings.
+   - The **banner** at the top says what matters most: what a change adds, a malicious package, a known-exploited advisory,
+     a risky gem update, or a scan that did not run. Click it to jump to those findings.
    - **Fix first** lists one action per vulnerable package, in order: what to upgrade to, and why it is that high.
    - **What was checked** shows every scan and whether it ran, so an empty report is never mistaken for a full check.
    - Each finding carries three separate signals: **severity** (how bad the bug is), **exploit activity** (CISA KEV,
@@ -96,22 +98,25 @@ exposure_audit 0.8.0 — /srv/shop (working tree on main (4f2c9a1d0be), with unc
    exposure_audit init --ci
    ```
 
-## New in 0.8.0
+## New in 0.9.0
 
-Runs on your pull requests with one command, and notices a gem update that was not released the usual way. Nothing to
-change in your setup.
+**Corrected verdicts: "Really exposed" now has a real reason.** 0.8.0 was run on 50 public Rails apps and a sample of its
+verdicts was checked by hand. It often took a name an advisory mentions in passing as proof that the app uses the vulnerable
+code. On those apps, "Really exposed" went from 1,186 findings to 774 and "Installed only, safe" from 888 to 1,530, so your
+numbers will change too. The findings themselves, their severities and what fails a run stay the same.
 
-- **[A comment on the pull request](#github-action)**: what the change adds, one row per package with the command that
-  fixes it. One comment, kept up to date, and none when there is nothing to say. Off unless you turn it on.
-- **`exposure_audit init --ci`** writes the workflow for GitHub, or the job for [GitLab](#gitlab).
-- **[A README badge](#readme-badge)** with the number of really exposed findings.
-- **[Was the update released like the ones before it?](#was-it-released-like-the-versions-before-it)** A gem version with
-  no tag in the project's repository, or no longer signed by its public build, when the versions before had one.
-- **Accept one version of a flagged gem**: `allow: ["some_gem 1.2.3"]`.
-- **Corrected: no Ruby advisories on a machine without `git`**. The ruby-advisory-db is now downloaded directly, so a
-  plain `ruby:3.4-slim` container gives the same gem and Ruby findings.
-- **Corrected: some gem updates were not reviewed under cron**, or anywhere else without a language setting (`LANG`).
+- **Only names that belong to the vulnerable package count.** `File.join`, `Object.keys`, `example.com` or another library's
+  class in an advisory prove nothing. "The app's own code uses it" went from 731 findings to 154.
+- **Yarn and pnpm: packages that only development dependencies pull in** are "Installed only, safe", as they already were
+  for npm.
+- **"Your code does not call it" is not "safe"** for Rack, Puma and Rails, whose code runs on every request. The reason now
+  says so.
+- **A setting that does nothing is said**: a misspelt or misplaced key in `.exposure_audit.yml` gets a note, with the one you
+  probably meant. A `--config` file that does not exist is an error.
+- **The banner is green only when nothing exposed was found**, and says first what a change adds to its base.
+- **[A comment on the merge request](#gitlab)**, now for GitLab too.
 
+0.8.0 added the comment on pull requests, `init --ci`, the README badge, and the check of how a gem update was released.
 0.7.0 added the GitHub Action, the Docker image, failing only on new findings, the command for each fix, and the end of
 life of Rails, Django and Python, and corrected Ruby and Node.js versions that showed 0 CVEs.
 0.6.0 corrected GitHub Actions that were reported as clean, Python packages imported under another name, and CVSS 4.0
@@ -196,7 +201,7 @@ group :development do
 end
 ```
 
-To stay on one release line (new scans arrive in minor versions), pin it: `gem "exposure_audit", "~> 0.8.0"`.
+To stay on one release line (new scans arrive in minor versions), pin it: `gem "exposure_audit", "~> 0.9.0"`.
 
 Or on its own, without touching the app:
 
@@ -287,9 +292,9 @@ finding gets one of four verdicts, with the reason and the lines of code behind 
 | Verdict | Meaning | How it is decided |
 |---|---|---|
 | **Really exposed** | The app's own code uses the vulnerable package, or the part the advisory names, and it ships | a `require` of the gem, or a gem Rails loads at boot with `Bundler.require`; an `import`/`require` in the app's JavaScript; an `import` in the project's Python code, by the name Python uses (`yaml` for pyyaml); an import-map pin the app imports; a CDN tag in a view or layout; an asset gem's library pulled in by `//= require` or `@import`. When the advisory names the vulnerable function or option (`_.flatten`, `jQuery.extend`, `closeText`, `Foo::Bar`), that name is looked for in the app's code, and the matching lines are shown |
-| **Probably exposed** | It ships, but the app does not call it directly | a transitive dependency of something the app uses; a package declared but never imported; a copied library that a page loads, when the app does not use the part the advisory names |
+| **Probably exposed** | It ships, but no use of the vulnerable part was found in the app's code | a transitive dependency of something the app uses; a package declared but never imported; a package the app loads, when its code does not use the part the advisory names |
 | **Needs review** | Cannot be told from the code | depends on configuration or how it is deployed; a server image in a Dockerfile or compose file (exposed only if production runs that image, not a managed service) |
-| **Installed only, safe** | It is installed, but the running app never loads it | only in the Gemfile's `development`/`test` groups or `devDependencies`; only pulled in by build, lint or test tools (webpack, eslint, babel, jest, rimraf, ...); only in a maintenance or CI script folder (`script/`, `bin/`, `.github/`, ...); a copied library that no layout, view, asset list or script refers to (the report suggests deleting it) |
+| **Installed only, safe** | It is installed, but the running app never loads it | only in the Gemfile's `development`/`test` groups or `devDependencies`; only pulled in by those, or by build, lint or test tools (webpack, eslint, babel, jest, rimraf, ...); only in a maintenance or CI script folder (`script/`, `bin/`, `.github/`, ...); a copied library that no layout, view, asset list or script refers to (the report suggests deleting it) |
 
 Where the code is looked for:
 
@@ -297,11 +302,18 @@ Where the code is looked for:
   own code is searched next to its `Gemfile.lock`, and its `lib/`, `script/` and `bin/` count as server-side
   code. "Runs on the server" is said only for those folders of a Ruby app.
 - **Comments don't count.** A line that is only a comment is never taken as the app calling the code.
-- **Common words don't count** (`public_send`, `Authorization`) when the advisory also names the library's own
-  code.
+- **Names that say nothing about the package don't count**: Ruby's and JavaScript's own classes (`File.join`, `Object.keys`),
+  another library's, host and file names, error classes, and common words (`public_send`, `Authorization`) when the
+  advisory also names the library's own code.
+- **A common method counts only with its class.** For `Zip::File#read`, `.read` in a file that never names `Zip::File` is not
+  a match. A JavaScript name counts only in files that import the package.
+- **Tests, stories and the package manager's own files** (`.yarn/`) are not the app's code.
 - **Python names count only in files that import the package**, so `json.load` is not taken for `yaml.load`.
   Python's own names (`str.format`) are left out.
 - **Namespaces must match exactly.** `Signet::OAuth2::Client` does not count as `OAuth2::Client`.
+
+**"Probably exposed" is not "safe".** Rack, Puma and Rails handle every request before your code sees it, so a hole there can
+be reachable although your code never names it. The reason says so for these gems.
 
 The verdict is a static reading of the code. It points you at what to look at first; it does not replace
 reading the advisory. A "Really exposed" finding with evidence lines is the place to start.
@@ -404,7 +416,7 @@ Written to `exposure-audit-report/` (configurable):
 
 | File | Contents |
 |---|---|
-| `index.html` | one self-contained page: a status banner that says what to fix first (click it to jump to those findings), summary cards with a severity bar, **Fix first** (one action per vulnerable package, [below](#fix-first)), **gem updates to review**, **what was checked** (every scan and whether it ran), **what's new**, every finding (with one-click filters for malicious, known exploited, each verdict, new, critical and high, and ignored, plus a search box), Brakeman warnings, runtimes, services and base images, the sources read, and the full package list with a filter box. A **Light / Dark** switch in the header (light by default; the choice is remembered in the browser), and a print layout |
+| `index.html` | one self-contained page: a status banner that says what to fix first (click it to jump to those findings), summary cards with a severity bar, **Fix first** (one action per vulnerable package, [below](#fix-first)), **gem updates to review**, **what was checked** (every scan and whether it ran), **what's new**, every finding (with one-click filters for malicious, known exploited, each verdict, new, not in the base, critical and high, and ignored, plus a search box), Brakeman warnings, runtimes, services and base images, the sources read, and the full package list with a filter box. A **Light / Dark** switch in the header (light by default; the choice is remembered in the browser), and a print layout |
 | `report.md` | the same, as Markdown (for a PR comment, a wiki or a ticket) |
 | `report.json` | everything, for scripts and dashboards, including `fix_first`, `coverage` and `gem_updates` |
 | `report.sarif` | with `--format sarif`: SARIF 2.1.0, one result per finding and file, for GitHub code scanning (`github/codeql-action/upload-sarif`); ignored findings are marked suppressed |
@@ -472,7 +484,7 @@ For each finding the report shows:
 ## Configuration: `.exposure_audit.yml`
 
 `exposure_audit init` writes this file with every key commented. Every key is optional; anything left out
-keeps the default shown.
+keeps the default shown. A key that is not a setting does nothing, and the scan says so with the one you probably meant.
 
 ```yaml
 # Turn any scan off with false.
@@ -648,6 +660,9 @@ It writes one file and never replaces one you have (`--force` does). Commit it, 
 and, on GitHub, once a week. A pull request that adds a high or critical finding, or a high-risk gem update, fails; to
 only report, set `fail-on` to `none` in that file and `gem_diff.fail_on` to `none` in `.exposure_audit.yml`.
 
+**A failed check does not stop a merge by itself.** On GitHub, make it a required status check (Settings > Rules). On GitLab, turn
+on Settings > Merge requests > Pipelines must succeed.
+
 ### GitHub Action
 
 Or write it yourself:
@@ -667,7 +682,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: audit
-        uses: vikashagarwal/exposure_audit@v0.8.0
+        uses: vikashagarwal/exposure_audit@v0.9.0
         with:
           fail-on: high
           comment: true
@@ -696,7 +711,7 @@ finding at or above `fail-on` counts.
 
 Outputs: `report` (the folder), `sarif`, `open`, `really-exposed` and `new`. It runs on Linux runners and builds its
 image from the version you name, so pinning it to a commit pins everything of ours it runs:
-`vikashagarwal/exposure_audit@<commit> # v0.8.0`.
+`vikashagarwal/exposure_audit@<commit> # v0.9.0`.
 
 To list the findings under the repository's **Security** tab (free for public repositories), add
 `security-events: write` to `permissions` and this step:
@@ -737,6 +752,26 @@ adds a `.gitlab-ci.yml` that includes it. If you have one already, it prints the
 merge request with the commit it goes into, fails on what it adds, and links the report from the merge request. For a
 weekly run, add a schedule under Build > Pipeline schedules.
 
+**A comment on the merge request**, like [the one on GitHub](#the-comment), needs a token, because GitLab lets a job's own token
+read comments but not write them. Without one, everything else works and the job log says that there is no comment.
+
+1. Create the token:
+   - **Any plan, GitLab 19.2 or newer:** a fine-grained personal access token. The comment then appears under your name.
+     1. Your avatar > Edit profile > Access > Personal access tokens > Generate token > Fine-grained token. Give it a name, a
+        description (GitLab asks for one) and an expiry date.
+     2. Choose **Only specific groups or projects I have access to** and add this one project.
+     3. Under **Group and project**, search for "work item", tick **Work Item** and give it Create, Read and Update. GitLab counts
+        the comments on merge requests as part of it, together with issues.
+     4. Under **User**, search for "user", tick **User** (in System Access) and give it Read.
+   - **GitLab Premium, Ultimate or your own server:** a project access token (Settings > Access tokens) with the role Reporter and
+     the scope `api`. The comment then comes from a bot.
+2. Add it under Settings > CI/CD > Variables as `EXPOSURE_AUDIT_TOKEN`: choose **Masked and hidden**, and untick **Protect
+   variable**, which is on by default, because merge requests run on branches that are not protected.
+
+Anyone who can push a branch to the project can change the job and read this token, so give it no more permissions than these, and a
+short expiry date. The scan takes it out of the environment before it starts any other program. A merge request from a fork has no
+access to it and gets no comment.
+
 ### Docker
 
 ```bash
@@ -748,7 +783,7 @@ git, npm and pip, for amd64 and arm64. It leaves out **Brakeman**, whose license
 own code is not checked. To add it, if its license suits you:
 
 ```dockerfile
-FROM ghcr.io/vikashagarwal/exposure_audit:0.8.0
+FROM ghcr.io/vikashagarwal/exposure_audit:0.9.0
 RUN gem install --no-document brakeman -v "< 10"
 ```
 
@@ -805,6 +840,7 @@ requests go out:
 | `rubygems.org` (`gem_diff`) | the names and versions of the gems that changed since the base ref (for new gems, also names that are only in the `Gemfile` so far): their release history, download count, and their old and new `.gem` files are downloaded. Gems locked to another gem server are left out |
 | `github.com`, `gitlab.com`, `codeberg.org` (`gem_diff`) | the address of the public repository that a changed gem names as its source, to read its tag names (turn off with `gem_diff.release_source: false`) |
 | your own repository on GitHub | only in the Action, and only with `comment` or `badge` turned on: that comment, that badge |
+| your own project on GitLab | only in the GitLab job, and only with `EXPOSURE_AUDIT_TOKEN` set: that comment |
 | PyPI (`pip install --dry-run`) | the requirement names, to resolve unpinned Python requirements (turn off with `python.resolve: false`) |
 
 Answers are cached in `~/.cache/exposure_audit` (OSV details, the GitHub Actions list, end-of-life data, the KEV catalog
@@ -831,6 +867,9 @@ treats a `.claude/` folder as tooling, like `scripts/` or `docs/`.
 - **The verdict is a heuristic.** It reads code statically. It cannot follow calls built at runtime, and it
   does not know which page loads which copy of a library when there are several. Treat "Probably exposed" as
   "check this".
+- **How often "the app's own code uses it" is right.** On 50 public Rails apps, a random sample checked by hand: 32 of 40 gem
+  findings, and all 14 npm ones. The wrong ones named a class the app uses for something else. The evidence lines show
+  what was matched.
 - **Copied libraries are found by their version banner.** A file with the banner stripped, or a library
   missing from the list in `lib/exposure_audit/vendored_js.rb`, is not seen.
 - **Bundles are read for banners, not unpacked.** Inside a built webpack or esbuild file, a library is seen

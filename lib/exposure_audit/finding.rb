@@ -12,7 +12,7 @@ module ExposureAudit
   }.freeze
   EXPOSURE_MEANING = {
     "Yes" => "The app's own code uses the vulnerable package (or the code the advisory names) and it ships.",
-    "Likely" => "The package ships with the app, but the app's code does not call it directly (it comes in underneath another package, or the advisory's function is not called).",
+    "Likely" => "The package ships with the app, but no use of the vulnerable part was found in the app's own code (it comes in underneath another package, or the part the advisory names is not called). Not proof that it is safe.",
     "Needs review" => "Cannot be told from the code: depends on how it is configured or deployed.",
     "Unlikely" => "The package is installed but only development, test or build tooling uses it: the running app is not exposed."
   }.freeze

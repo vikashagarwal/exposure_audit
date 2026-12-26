@@ -36,7 +36,7 @@ module ExposureAudit
 
     def run
       started = Time.now
-      notes = []
+      notes = @config.warnings.dup # first, as the terminal shows only the first few
       scans = {}
       @log.call("Project: #{@source.root} — #{@source.label}")
 

@@ -3,27 +3,29 @@
 module ExposureAudit
   # Works out whether the app really uses a vulnerable package:
   #   Yes           the app's own code loads it, and it ships (not dev/test only)
-  #   Likely        it ships, but only inside another package the app uses (or is declared but not imported)
+  #   Likely        it ships, but no use of the vulnerable part was found in the app's own code (it sits inside another
+  #                 package, is declared but not imported, or the part the advisory names is not called)
   #   Unlikely      only development / test tooling, build tools or CI use it
   #   Needs review  cannot tell from the code (runtimes, unpinned Python, unknown structure)
   class Exposure
     CODE_DIRS_RUBY = %w[app lib config engines components packs vendor/gems vendor/plugins].freeze
     SOURCE_GLOBS_JS = %w[*.js *.jsx *.ts *.tsx *.mjs *.cjs *.vue *.svelte *.erb].freeze
-    # A lockfile under one of these folders belongs to a maintenance, CI or build script, not the running app.
-    TOOLING_DIR = %r{(\A|/)(script|scripts|bin|tools?|ops|deploy|\.claude|\.github|\.circleci|docs?|spec|test|tests|e2e|cypress|playwright)(/|\z)}.freeze
+    # A lockfile under one of these folders (or a dot folder, such as .github or .yarn) belongs to a maintenance, CI or
+    # build script, not the running app.
+    TOOLING_DIR = %r{(\A|/)(\.[^/.][^/]*|script|scripts|bin|tools?|ops|deploy|docs?|spec|test|tests|e2e|cypress|playwright)(/|\z)}.freeze
     # npm packages that only run at build, lint or test time: what they pull in does not ship to browsers.
-    BUILD_TOOL = /\A(eslint|@eslint\/|@typescript-eslint\/|webpack|@webpack-cli\/|babel|@babel\/|rimraf|jest|@jest\/|typescript|ts-node|sass|node-sass|postcss|autoprefixer|gulp|grunt|karma|mocha|chai|prettier|stylelint|terser|uglify|rollup|@rollup\/|vite|esbuild|nodemon|@types\/|critical|puppeteer|cypress|playwright|@playwright\/|nyc|husky|lint-staged|css-loader|style-loader|sass-loader|babel-loader|mini-css-extract-plugin|html-webpack-plugin|copy-webpack-plugin|clean-webpack-plugin|cross-env|npm-run-all|concurrently|patch-package|@svgr\/)/.freeze
+    BUILD_TOOL = /\A(eslint|@eslint\/|@typescript-eslint\/|webpack|@webpack-cli\/|babel|@babel\/|rimraf|jest|@jest\/|typescript|ts-node|sass|node-sass|postcss|autoprefixer|gulp|grunt|karma|mocha|chai|prettier|stylelint|terser|uglify|rollup|@rollup\/|vite|esbuild|nodemon|@types\/|critical|puppeteer|cypress|playwright|@playwright\/|nyc|husky|lint-staged|css-loader|style-loader|sass-loader|babel-loader|mini-css-extract-plugin|html-webpack-plugin|copy-webpack-plugin|clean-webpack-plugin|cross-env|npm-run-all|concurrently|patch-package|@svgr\/|@?storybook|@tailwindcss\/|tailwindcss|postcss-|@vitejs\/|vite-plugin|standard\z|ospec\z|oxlint|@knapsack-pro\/|@sentry\/[a-z-]*plugin|[a-z-]+-loader\z|[a-z-]+-webpack-plugin\z|daisyui\z|@rails\/webpacker\z|shakapacker\z)/.freeze
     # Words too common to prove the app calls the vulnerable part.
     GENERIC_SYMBOLS = %w[Object.prototype Array.prototype Function.prototype __proto__ prototype constructor innerHTML
                          document.write eval JSON.parse toString valueOf undefined function hasOwnProperty].freeze
     # A line that is only a comment (Ruby, JavaScript, CSS, HTML, ERB): it can name code without calling it.
     COMMENT_LINE = %r{\A\s*(#|//|/?\*|<!--|<%#)}.freeze
     # Files that are themselves a library copy or a built bundle, not code the app's developers wrote.
-    LIBRARY_FILE = %r{(\A|/)(vendor|node_modules|dist|build|public/packs|public/assets|archive|plugins|libs?/js|libs|third[-_]?party|spec|test|__tests__)/|[.-]min\.js\z|\.bundle\.|\.chunk\.|\.map\z}.freeze
+    LIBRARY_FILE = %r{(\A|/)(\.yarn|vendor|node_modules|dist|build|public/packs|public/assets|archive|plugins|libs?/js|libs|third[-_]?party|spec|test|__tests__)/|[.-]min\.js\z|\.(test|spec|stories|story)\.[a-z]+\z|\.bundle\.|\.chunk\.|\.map\z}.freeze
     # The same folders and files as git pathspec globs, so the search for advisory-named code never reads
     # them (LIBRARY_FILE and TOOLING_DIR still decide; these only skip files those would throw away).
     SKIP_FOR_NAMED = (%w[vendor node_modules dist build archive plugins lib/js libs third-party third_party thirdparty
-                         spec test tests __tests__ script scripts bin tool tools ops deploy .claude .github .circleci
+                         spec test tests __tests__ script scripts bin tool tools ops deploy .claude .github .circleci .yarn .storybook
                          doc docs e2e cypress playwright].map { |d| "**/#{d}/**" } +
                       %w[public/packs/** public/assets/** **/*.min.js **/*-min.js **/*.bundle.* **/*.chunk.* **/*.map]).freeze
 
@@ -33,6 +35,31 @@ module ExposureAudit
                          pickle socket ssl urllib http logging pathlib shutil tempfile zipfile tarfile xml html email
                          hashlib hmac random string typing collections functools itertools asyncio threading].freeze
     PYTHON_FILE_NAME = /\.(py|pyc|txt|cfg|toml|ini|json|ya?ml|html?|md|rst|sh|exe|dll|so|zip|tar|gz|com|org|io)\z/i.freeze
+
+    # Ruby's own classes, and JavaScript's and Node's own objects: an advisory names them in passing (`File.join`,
+    # `Object.keys`, `path.resolve`), so finding them in the app proves nothing.
+    RUBY_OWN = %w[Array BasicObject Base64 Benchmark BigDecimal CGI CSV Class Comparable Date DateTime Digest Dir ENV ERB Encoding
+                  Enumerable Errno Etc Fiber File FileUtils Float GC Hash IO IPAddr Integer JSON Kernel Logger Marshal Method Module
+                  Monitor Mutex Net Object ObjectSpace Open3 OpenSSL Pathname Proc Process Psych Queue Ractor Random Rational Regexp
+                  Ruby RubyVM SecureRandom Set Shellwords Signal Socket String StringIO Struct Symbol TCPServer TCPSocket Tempfile
+                  Thread Time Timeout URI YAML Zlib Rails Gem Bundler].freeze
+    JS_OWN = %w[Array ArrayBuffer Atomics BigInt Boolean Buffer DataView Date Document Element Error Function Headers Infinity Intl JSON
+                Map Math Node NodeList Number Object Promise Proxy RangeError Reflect RegExp Request Response Set String Symbol
+                TypeError URL URLSearchParams Uint8Array WeakMap Worker XMLHttpRequest arguments child_process console crypto
+                document err error event exports fs globalThis http https location module navigator net os path process
+                querystring req request res response self stream str this tls url util value window zlib].freeze
+    # `example.com`, `google.example.org`, `package.json`: host and file names, not code.
+    HOST_OR_FILE = /(\A|\.)(example|invalid|localhost)(\.|\z)|\.(com|org|net|io|dev|example|test|local|json|js|cjs|mjs|ts|rb|html?|css|ya?ml|md|lock|txt|zip|tar|tgz|gz|svg|xml)\z/i.freeze
+    # The parts of Rails: their helpers are called in views and models without naming a class.
+    RAILS_PARTS = %w[rails railties actionpack actionview actionmailer actioncable actiontext activestorage activerecord activemodel
+                     activesupport activejob rails-html-sanitizer].freeze
+    # What handles every request before, or without, the app's own code: not being named there says little.
+    EVERY_REQUEST = (%w[rack rack-session puma unicorn passenger falcon thin webrick] +
+                     %w[rails railties actionpack actionview activesupport activerecord activestorage]).freeze
+    # JavaScript objects that advisories write in examples (`config.headers`, `options.path`): any app has them.
+    JS_EXAMPLE_OBJECT = /\A(\w*[cC]onfig|\w*[oO]ptions|opts|settings|props|params|args|descriptor|entry|utils?|node|obj|instance|ctx|context)\z/.freeze
+    # Gems whose `require` name is not the gem's own name.
+    REQUIRE_AS = { "rubyzip" => "zip", "pdf-reader" => "pdf/reader", "ruby-saml" => "onelogin/ruby-saml", "ruby-openid" => "openid" }.freeze
 
     def initialize(source, manifests)
       @source = source
@@ -69,10 +96,56 @@ module ExposureAudit
       if python_only?(finding)
         names = names.reject { |t| t =~ PYTHON_FILE_NAME || (t.include?(".") && PYTHON_BUILTINS.include?(t.split(".").first)) }
       end
-      names.first(6)
+      names = own_names(names, finding) unless python_only?(finding)
+      names.first(8)
+    end
+
+    # Only the names that belong to the vulnerable package itself.
+    def own_names(names, finding)
+      finding.affects.any? { |a| a[:ecosystem] == "RubyGems" } ? own_ruby_names(names, finding) : own_js_names(names)
     end
 
     private
+      def own_ruby_names(names, finding)
+        gems = finding.affects.map { |a| squash(a[:package]) }.uniq
+        names = names.select do |t|
+          next t =~ /_|[a-z][A-Z]/ && t != "secret_key_base" unless t =~ /::|\.|#/
+          next false if t !~ /\A[A-Z]/ || t =~ HOST_OR_FILE || t =~ /(Error|Exception)\z/
+
+          root = squash(t.split(/::|\.|#/).first)
+          # `Net::IMAP` is net-imap's although Ruby owns `Net`; `Nokogiri::HTML5` in an advisory on another gem is not.
+          next gems.any? { |g| squash(t).start_with?(g) } if RUBY_OWN.include?(t[/\A\w+/])
+
+          gems.include?(root) || !locked_names.include?(root)
+        end
+        others = names.reject { |t| t =~ /\.(new|parse|open|call)\z/ }
+        names = others if others.any? { |t| t =~ /[.#]/ }
+        # `Zip::File#read` says more than `Zip::File`: with a method named, the class alone is not enough.
+        with_method = names.select { |t| t =~ /[a-z]/ && t =~ /[.#]/ }.map { |t| t.split(/[.#]/).first }
+        names - with_method
+      end
+
+      def own_js_names(names)
+        names.reject do |t|
+          root, last = t.split(/\.|#/).values_at(0, -1)
+          t =~ HOST_OR_FILE || (t =~ /\.|#/ && JS_OWN.include?(root)) ||
+            (root =~ JS_EXAMPLE_OBJECT && (last.length < 9 || last !~ /[a-z][A-Z]/))
+        end
+      end
+
+      def squash(name)
+        name.to_s.downcase.gsub(/[^a-z0-9]/, "")
+      end
+
+      # moment.js, moment and Moment are one name.
+      def js_name(name)
+        squash(name).sub(/(js|es)\z/, "")
+      end
+
+      def locked_names
+        @locked_names ||= @manifests.flat_map(&:packages).select { |p| p.ecosystem == "RubyGems" }.map { |p| [squash(p.name), true] }.to_h
+      end
+
       def python_only?(finding)
         finding.affects.any? && finding.affects.all? { |a| a[:ecosystem] == "PyPI" }
       end
@@ -92,10 +165,12 @@ module ExposureAudit
           # The whole name (`_.flatten`, `jQuery.globalEval`); the last part alone only when it is long and
           # distinctive (`drilldown.breadcrumbs` set as an option is written `breadcrumbs:`).
           last = sym.split(/\.|#|::/).last.to_s
-          if sym.include?("::") || ruby
+          if ruby && sym.include?("#")
+            [sym, "[.&]#{Regexp.escape(last)}([^A-Za-z0-9_]|$)", last]
+          elsif sym.include?("::") || ruby
             # Not the tail of a longer namespace (Signet::OAuth2::Client is not OAuth2::Client); a leading :: is fine.
-            [sym, "(^|[^A-Za-z0-9_$:]|(?<![A-Za-z0-9_$])::)#{Regexp.escape(sym.sub('#', '.'))}([^A-Za-z0-9_$]|$)", sym.sub("#", ".")]
-          elsif sym =~ /\A[A-Z_$]/ && sym.include?(".")
+            [sym, "(^|[^A-Za-z0-9_$:]|(?<![A-Za-z0-9_$])::)#{Regexp.escape(sym.sub('#', '.'))}(?!::[A-Z])([^A-Za-z0-9_$]|$)", sym.sub("#", ".")]
+          elsif sym.include?(".") && (sym =~ /\A[A-Z_$]/ || finding.affects.any? { |a| js_name(a[:package]) == js_name(sym.split(".").first) })
             # a call: jQuery.extend(...), _.flatten(...)
             [sym, "(^|[^A-Za-z0-9_$.])#{Regexp.escape(sym)}[[:space:]]*\\(", sym]
           elsif last.length >= 6
@@ -114,6 +189,7 @@ module ExposureAudit
         hits = wanted.flat_map do |sym, pattern, needle|
           @source.grep_within(needles, pattern, dirs: dirs, globs: globs, limit: 80, exclude: SKIP_FOR_NAMED, needle: needle)
                  .reject { |path, _, text| path =~ LIBRARY_FILE || path =~ TOOLING_DIR || library_copy?(path) || text =~ COMMENT_LINE }
+                 .select { |path, _, _| names_library?(path, sym, finding, ruby) }
                  .first(3)
                  .map { |h| h + [sym] }
         end
@@ -122,16 +198,53 @@ module ExposureAudit
            Array(base[:evidence]).none? { |p, _, _| p =~ %r{(\A|/)(app/views|app/helpers|config)/|\.html?\z} }
           hits = []
         end
-        named_verdict(base, symbols, hits)
+        named_verdict(base, symbols, hits, finding)
+      end
+
+      # A name on its own is not proof: `.read` or `escape:` is everywhere. The file must also name the library's
+      # class (Ruby), or import the package (JavaScript, unless a page loads the library as a global).
+      def names_library?(path, sym, finding, ruby)
+        @names_library ||= {}
+        if ruby
+          return true if sym.include?("::") && !sym.include?("#")
+          return true if sym !~ /::|\.|#/ && finding.affects.any? { |a| RAILS_PARTS.include?(a[:package]) }
+
+          # A common method (`Zip::File#read`): the file must name that very class. A distinctive one
+          # (`Entry#get_input_stream`): naming the library is enough.
+          receiver, meth = sym.split("#")
+          distinctive = meth.nil? || (meth.length >= 10 && meth.include?("_"))
+          return false if !distinctive && !receiver.include?("::")
+
+          roots = if !distinctive then [receiver]
+                  elsif sym =~ /\A[A-Z]/ && sym.include?("::") then [sym.split("::").first]
+                  else finding.affects.map { |a| a[:package].split(/[-_]/).map(&:capitalize).join }
+                  end
+          key = [path, roots]
+          return @names_library[key] if @names_library.key?(key)
+
+          text = @source.read(path).to_s
+          @names_library[key] = roots.any? { |r| text =~ /\b#{Regexp.escape(r)}\b/i }
+        else
+          return true unless finding.affects.all? { |a| a[:origin] == :lockfile }
+
+          key = [path, finding.affects.map { |a| a[:package] }.uniq]
+          return @names_library[key] if @names_library.key?(key)
+
+          text = @source.read(path).to_s
+          @names_library[key] = key.last.any? { |n| text =~ %r{(from\s+|require\(\s*|import\s*\(?\s*)['"]#{Regexp.escape(n)}(/[^'"]*)?['"]} }
+        end
       end
 
       # hits: [path, line, text, symbol] for each place the app's own code uses a name from the advisory.
-      def named_verdict(base, symbols, hits)
+      def named_verdict(base, symbols, hits, finding = nil)
         names = symbols.map { |x| "`#{x}`" }.join(", ")
         if hits.any?
           used = hits.map(&:last).uniq.map { |x| "`#{x}`" }.join(", ")
           { verdict: "Yes", reason: "The advisory names #{names}; the app's own code uses #{used}. #{base[:reason]}".strip,
             evidence: hits.map { |path, line, text, _| [path, line, text] }.first(5), named: symbols }
+        elsif finding && finding.affects.any? { |a| a[:ecosystem] == "RubyGems" && EVERY_REQUEST.include?(a[:package]) }
+          base.merge(verdict: "Likely", named: symbols,
+                     reason: "#{base[:reason]} The app's own code does not name #{names}, but this gem works on every request, so that does not make it safe.".strip)
         elsif base[:verdict] == "Yes"
           { verdict: "Likely", reason: "The app loads the package, but its own code does not call #{names}, the part the advisory names. #{base[:reason]}".strip,
             evidence: base[:evidence], named: symbols }
@@ -231,10 +344,13 @@ module ExposureAudit
           return { verdict: "Likely", reason: "A declared dependency in #{File.join(dir, 'package.json').sub(%r{\A\./}, '')}; no direct import found (it may be used by the build or loaded globally).", evidence: [] }
         end
         roots = roots_of(a[:lockfile], name)
-        if roots.any? && roots.all? { |r| r =~ BUILD_TOOL }
+        dev_roots = roots.select { |r| Array((@by_lockfile[a[:lockfile]] || {})[r]).any? { |p| p.direct && p.dev == true } }
+        if roots.any? && a[:dev].nil? && dev_roots == roots
+          { verdict: "Unlikely", why: :environment, reason: "Only development dependencies pull it in (#{list(roots)}).", evidence: [] }
+        elsif roots.any? && roots.all? { |r| r =~ BUILD_TOOL || dev_roots.include?(r) }
           { verdict: "Unlikely", why: :environment, reason: "Only build, lint or test tools pull it in (#{list(roots)}): it runs when assets are built and does not ship.", evidence: [] }
         elsif roots.any?
-          shipped = roots.reject { |r| r =~ BUILD_TOOL }
+          shipped = roots.reject { |r| r =~ BUILD_TOOL || dev_roots.include?(r) }
           { verdict: "Likely", reason: "Ships inside #{list(shipped)}#{a[:dev].nil? ? '' : ' (a production dependency)'}.", evidence: [] }
         else
           { verdict: "Likely", reason: "A production dependency#{via(a)}.", evidence: [] }
@@ -470,7 +586,8 @@ module ExposureAudit
 
       def grep_ruby_require(name, dir)
         dirs = CODE_DIRS_RUBY.map { |d| dir == "." ? d : File.join(dir, d) } + [dir == "." ? "config.ru" : File.join(dir, "config.ru")]
-        @source.grep("require\\s*\\(?\\s*['\"]#{Regexp.escape(name)}(/[^'\"]*)?['\"]", dirs: dirs, globs: ["*.rb", "*.ru", "*.rake"], limit: 5)
+        names = [name, name.tr("-", "/"), REQUIRE_AS[name]].compact.uniq.map { |n| Regexp.escape(n) }.join("|")
+        @source.grep("require\\s*\\(?\\s*['\"](#{names})(/[^'\"]*)?['\"]", dirs: dirs, globs: ["*.rb", "*.ru", "*.rake"], limit: 5)
       end
 
       def grep_js_import(name, dir)

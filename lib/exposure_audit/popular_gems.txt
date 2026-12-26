@@ -422,6 +422,7 @@ aws-sdk-ssoadmin
 aws-sdk-ssooidc
 aws-sdk-states
 aws-sdk-storagegateway
+aws-sdk-sts
 aws-sdk-support
 aws-sdk-supportapp
 aws-sdk-swf
@@ -938,7 +939,6 @@ gherkin
 gibbon
 git
 gitaly
-github-linguist
 github-markup
 gitlab
 gitlab-chronic
@@ -1322,7 +1322,6 @@ omniauth-oauth2-generic
 omniauth-rails_csrf_protection
 omniauth-salesforce
 omniauth-saml
-omniauth-shibboleth
 omniauth-shibboleth-redux
 omniauth-twitter
 omniauth_openid_connect
@@ -1847,6 +1846,7 @@ table_print
 tailwindcss-rails
 tanuki_emoji
 tapioca
+telephone_number
 telesign
 telesignenterprise
 temple

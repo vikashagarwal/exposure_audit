@@ -429,7 +429,7 @@ module ExposureAudit
       end
 
       def md_cell(text)
-        text.to_s.gsub("|", "\\|").tr("\n", " ")
+        text.to_s.gsub("|", "\\|").tr("\r\n", " ")
       end
 
       def link(f)
@@ -468,6 +468,14 @@ module ExposureAudit
 
       def exposure_label(f)
         EXPOSURE_LABEL.fetch(f.exposure ? f.exposure[:verdict] : "Needs review", "Needs review")
+      end
+
+      def added_text(added)
+        limit = SEVERITY_ORDER.fetch(@config.fail_on.upcase, -1)
+        failing = @config.fail_on == "none" ? 0 : added.count { |f| f.severity_rank <= limit }
+        return "This change adds #{added.size == 1 ? 'it' : 'them'}." if failing.zero?
+
+        "#{failing == added.size ? (added.size == 1 ? 'It' : 'They') : failing} fail#{failing == 1 ? 's' : ''} the run (#{@config.fail_on} severity or above)."
       end
 
       def compared_text
@@ -581,6 +589,10 @@ module ExposureAudit
         <div class="theme" role="group" aria-label="Theme"><button data-theme="light">Light</button><button data-theme="dark">Dark</button></div>
         <h1>Exposure audit — <%= h File.basename(@r.project) %></h1>
         <div class="meta">Checked <%= h @r.source_label %> · <%= h @r.finished_at.strftime("%d %b %Y %H:%M") %> · took <%= (@r.finished_at - @r.started_at).round %> s · exposure_audit <%= h VERSION %><%= @r.config_path ? " · config #{h @r.config_path}" : " · default settings" %></div>
+        <% added = @r.compared ? @r.findings.select { |f| !f.ignored && f.in_base == false } : []; added_pkg = added.reject { |f| f.kind == :code } -%>
+        <% unless added.empty? -%>
+          <div class="banner red"><a class="banner-link" <%= added_pkg.empty? ? %(href="#code") : banner_href(added_pkg, "added") %>>⚠ <%= added.size %> new finding<%= added.size == 1 ? "" : "s" %> since <%= h @r.compared[:base] %><%= added.size == 1 ? ": #{h added.first.primary_id}" : "" %> →</a> <small><%= h added_text(added) %></small></div>
+        <% end -%>
         <% if c[:malicious].positive? -%>
           <% bad = pkg.select { |f| !f.ignored && f.malicious? } -%>
           <div class="banner red"><a class="banner-link" <%= banner_href(bad, "mal") %>>⚠ <%= c[:malicious] %> malicious package<%= c[:malicious] == 1 ? "" : "s" %> installed<%= bad.size == 1 ? ": #{h bad.first.affects.first[:package]} #{h bad.first.affects.first[:version]}" : "" %> →</a> <small>Remove <%= c[:malicious] == 1 ? "it" : "them" %>, then rotate the secrets of every machine that installed <%= c[:malicious] == 1 ? "it" : "them" %>.</small></div>
@@ -589,9 +601,12 @@ module ExposureAudit
           <div class="banner red"><a class="banner-link" <%= banner_href(kev, "kev") %>>⚠ <%= c[:known_exploited] %> finding<%= c[:known_exploited] == 1 ? " is" : "s are" %> on CISA's Known Exploited list<%= kev.size == 1 ? ": #{h kev.first.primary_id} (#{h kev.first.affects.map { |a| "#{a[:package]} #{a[:version]}" }.uniq.first(2).join(', ')})" : "" %> →</a> <small>Attackers are using <%= c[:known_exploited] == 1 ? "it" : "them" %> now: fix <%= c[:known_exploited] == 1 ? "it" : "these" %> first.</small></div>
         <% elsif c[:by_exposure]["Yes"].positive? -%>
           <% yes = pkg.select { |f| !f.ignored && f.exposure && f.exposure[:verdict] == "Yes" } -%>
-          <div class="banner amber"><a class="banner-link" <%= banner_href(yes, "v:Yes") %>><%= c[:by_exposure]["Yes"] %> finding<%= c[:by_exposure]["Yes"] == 1 ? " is" : "s are" %> really exposed<%= yes.size == 1 ? ": #{h yes.first.primary_id}" : "" %> →</a> <small>The app's own code uses the vulnerable package: start there.</small></div>
-        <% else -%>
-          <div class="banner green">✓ Nothing really exposed<%= gaps.empty? ? "" : " in what was checked" %>. <small><%= c[:total] %> open finding<%= c[:total] == 1 ? "" : "s" %> to review<%= c[:total].zero? ? "" : " when you can" %>.</small></div>
+          <div class="banner amber"><a class="banner-link" <%= banner_href(yes, "v:Yes") %>><%= c[:by_exposure]["Yes"] %> finding<%= c[:by_exposure]["Yes"] == 1 ? " is" : "s are" %> really exposed<%= yes.size == 1 ? ": #{h yes.first.primary_id}" : "" %> →</a> <small>The app loads or uses the vulnerable package: start there.</small></div>
+        <% elsif c[:by_exposure]["Likely"].positive? -%>
+          <% likely = pkg.select { |f| !f.ignored && f.exposure && f.exposure[:verdict] == "Likely" } -%>
+          <div class="banner amber"><a class="banner-link" <%= banner_href(likely, "v:Likely") %>><%= c[:by_exposure]["Likely"] %> finding<%= c[:by_exposure]["Likely"] == 1 ? " is" : "s are" %> probably exposed<%= likely.size == 1 ? ": #{h likely.first.primary_id}" : "" %> →</a> <small>The vulnerable package ships with the app, but no use of the vulnerable part was found in the app's own code.</small></div>
+        <% elsif added.empty? -%>
+          <div class="banner green">✓ <%= c[:total].zero? ? "No open findings" : "Nothing exposed was found" %><%= gaps.empty? ? "" : " in what was checked" %>.<% unless c[:total].zero? %> <small><%= c[:total] %> open finding<%= c[:total] == 1 ? "" : "s" %> left: <%= [["Needs review", "to review"], ["Unlikely", "only installed"]].select { |k, _| c[:by_exposure][k].positive? }.map { |k, t| "#{c[:by_exposure][k]} #{t}" }.join(", ") %>.</small><% end %></div>
         <% end -%>
         <% risky = gem_changes.select { |g| g.risk == "high" } -%>
         <% unless risky.empty? -%>
@@ -622,11 +637,11 @@ module ExposureAudit
           <div class="s">Critical <%= s["CRITICAL"] %> · High <%= s["HIGH"] %> · Moderate <%= s["MODERATE"] %> · Low <%= s["LOW"] %></div></div>
         <% if c[:malicious].positive? -%><div class="card"><div class="k">Malicious packages</div><div class="v" style="color:var(--t-crit)"><%= c[:malicious] %></div><div class="s">remove; treat installers as compromised</div></div><% end -%>
         <div class="card<%= c[:known_exploited].zero? ? ' zero' : '' %>"><div class="k">Known exploited</div><div class="v" style="color:var(--t-crit)"><%= c[:known_exploited] %></div><div class="s">on CISA's KEV list: fix first</div></div>
-        <div class="card<%= c[:by_exposure]['Yes'].zero? ? ' zero' : '' %>"><div class="k">Really exposed</div><div class="v" style="color:var(--high)"><%= c[:by_exposure]["Yes"] %></div><div class="s">the app's code loads it and it ships</div></div>
-        <div class="card<%= c[:by_exposure]['Likely'].zero? ? ' zero' : '' %>"><div class="k">Probably exposed</div><div class="v" style="color:var(--mod)"><%= c[:by_exposure]["Likely"] %></div><div class="s">ships inside something the app uses</div></div>
+        <div class="card<%= c[:by_exposure]['Yes'].zero? ? ' zero' : '' %>"><div class="k">Really exposed</div><div class="v" style="color:var(--high)"><%= c[:by_exposure]["Yes"] %></div><div class="s">the app loads or uses it, and it ships</div></div>
+        <div class="card<%= c[:by_exposure]['Likely'].zero? ? ' zero' : '' %>"><div class="k">Probably exposed</div><div class="v" style="color:var(--mod)"><%= c[:by_exposure]["Likely"] %></div><div class="s">it ships; no use of the vulnerable part was found</div></div>
         <div class="card<%= c[:by_exposure]['Needs review'].zero? ? ' zero' : '' %>"><div class="k">Needs review</div><div class="v" style="color:var(--review)"><%= c[:by_exposure]["Needs review"] %></div><div class="s">cannot tell from the code</div></div>
         <div class="card<%= c[:by_exposure]['Unlikely'].zero? ? ' zero' : '' %>"><div class="k">Installed only, safe</div><div class="v" style="color:var(--low)"><%= c[:by_exposure]["Unlikely"] %></div><div class="s">dev, test or build tooling only</div></div>
-        <div class="card"><div class="k">New since last run</div><div class="v"><%= @r.findings.count(&:is_new) %></div><div class="s"><%= whats_new_h[:fixed_since_last_run].size %> fixed · <%= @r.findings.count(&:recent) %> published in <%= @config["report"]["recent_days"] %> days</div></div>
+        <div class="card"><div class="k">New since last run</div><div class="v"><%= whats_new_h[:first_run] ? "–" : @r.findings.count(&:is_new) %></div><div class="s"><%= whats_new_h[:first_run] ? "first run" : "#{whats_new_h[:fixed_since_last_run].size} fixed" %> · <%= @r.findings.count(&:recent) %> published in <%= @config["report"]["recent_days"] %> days</div></div>
         <div class="card"><div class="k">Packages checked</div><div class="v"><%= c[:packages] %></div><div class="s"><%= @r.manifests.size %> lockfiles and sources</div></div>
         <div class="card"><div class="k">Code (Brakeman)</div><div class="v"><%= c[:by_kind][:code] %></div><div class="s"><%= h(@r.scans["brakeman"] || "not run") %></div></div>
         <div class="card<%= c[:ignored].zero? ? ' zero' : '' %>"><div class="k">Ignored</div><div class="v"><%= c[:ignored] %></div><div class="s">accepted in the config</div></div>
@@ -716,13 +731,14 @@ module ExposureAudit
         <% if pkg.any?(&:kev) %><button data-f="kev">Known exploited</button><% end %>
         <% EXPOSURE_LABEL.each do |k, v| %><% n = pkg.count { |f| !f.ignored && f.exposure && f.exposure[:verdict] == k } %><% if n.positive? %><button data-f="v:<%= h k %>"><%= h v %> (<%= n %>)</button><% end %><% end %>
         <% if pkg.any?(&:is_new) %><button data-f="new">New</button><% end %>
+        <% if pkg.any? { |f| !f.ignored && f.in_base == false } %><button data-f="added">Not in <%= h @r.compared[:base] %></button><% end %>
         <% if pkg.any? { |f| %w[CRITICAL HIGH].include?(f.severity) } %><button data-f="crit">Critical and high</button><% end %>
         <% if pkg.any?(&:ignored) %><button data-f="ign">Ignored</button><% end %>
         <span class="shown" id="fshown"><%= pkg.size %> shown</span>
       </div>
       <table id="findings-table"><thead><tr><th>Advisory</th><th>Severity</th><th>Affects</th><th>Fixed in</th><th>Is the app exposed?</th><th>Found by</th></tr></thead>
       <% pkg.each do |f| -%>
-        <tbody id="f-<%= h f.primary_id %>" class="f s-<%= h f.severity %><%= f.ignored ? ' ignored' : '' %>" data-v="<%= h(f.ignored ? 'ignored' : (f.exposure && f.exposure[:verdict])) %>" data-kev="<%= f.kev ? 1 : 0 %>" data-mal="<%= f.malicious? ? 1 : 0 %>" data-new="<%= f.is_new ? 1 : 0 %>" data-sev="<%= h f.severity %>">
+        <tbody id="f-<%= h f.primary_id %>" class="f s-<%= h f.severity %><%= f.ignored ? ' ignored' : '' %>" data-v="<%= h(f.ignored ? 'ignored' : (f.exposure && f.exposure[:verdict])) %>" data-kev="<%= f.kev ? 1 : 0 %>" data-mal="<%= f.malicious? ? 1 : 0 %>" data-new="<%= f.is_new ? 1 : 0 %>" data-added="<%= !f.ignored && f.in_base == false ? 1 : 0 %>" data-sev="<%= h f.severity %>">
         <tr>
           <td><a href="<%= h link(f) %>"><strong><%= h f.primary_id %></strong></a><% (f.all_ids - [f.primary_id]).first(3).each do |a| %><br><small class="muted"><%= h a %></small><% end %><br>
             <%= f.in_base == false ? "<span class='chip new'>NOT IN #{h @r.compared[:base]}</span>" : "" %>
@@ -765,6 +781,7 @@ module ExposureAudit
               if (mode === "kev") ok = d.kev === "1";
               else if (mode === "mal") ok = d.mal === "1";
               else if (mode === "new") ok = d.new === "1";
+              else if (mode === "added") ok = d.added === "1";
               else if (mode === "crit") ok = d.sev === "CRITICAL" || d.sev === "HIGH";
               else if (mode === "ign") ok = d.v === "ignored";
               else if (mode.indexOf("v:") === 0) ok = d.v === mode.slice(2);
