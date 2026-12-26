@@ -82,7 +82,7 @@
 <header class="top"><div class="wrap">
   <div class="theme" role="group" aria-label="Theme"><button data-theme="light">Light</button><button data-theme="dark">Dark</button></div>
   <h1>Exposure audit — bookshop</h1>
-  <div class="meta">Checked working tree on main (fe0cab098d0, with uncommitted changes) · 26 Dec 2026 12:20 · took 9 s · exposure_audit 0.9.0 · config /srv/bookshop/.exposure_audit.yml</div>
+  <div class="meta">Checked working tree on main (7d246eccf1a, with uncommitted changes) · 26 Dec 2026 13:51 · took 11 s · exposure_audit 0.9.1 · config /srv/bookshop/.exposure_audit.yml</div>
               <div class="banner red"><a class="banner-link" href="#findings" onclick="return showFiltered('kev')">⚠ 2 findings are on CISA's Known Exploited list →</a> <small>Attackers are using them now: fix these first.</small></div>
           <div class="banner red"><a class="banner-link" href="#gem-updates">⚠ 1 gem update looks risky: rails-bookshop-invoice-pdf →</a> <small>Check before installing.</small></div>
     </div></header>
@@ -317,7 +317,7 @@
 
 <h2 id="whats-new">What's new</h2>
 
-  <p>Since the last run (2026-12-26 12:20): <strong>4 new</strong>, <strong>3 fixed</strong>.</p>
+  <p>Since the last run (2026-12-26 13:50): <strong>4 new</strong>, <strong>3 fixed</strong>.</p>
     <table><tr><th></th><th>Advisory</th><th>Severity</th><th>Affects</th><th>Is the app exposed?</th></tr>
       <tr><td><span class="chip new">NEW</span></td><td><a href="https://nvd.nist.gov/vuln/detail/CVE-2021-23337"><strong>CVE-2021-23337</strong></a></td><td><span class='sev' style='background:#C0392B'>HIGH</span> <small>7.2</small></td><td>lodash 4.17.20</td><td><strong style='color:#C0392B'>Really exposed</strong></td></tr>
       <tr><td><span class="chip new">NEW</span></td><td><a href="https://nvd.nist.gov/vuln/detail/CVE-2026-4800"><strong>CVE-2026-4800</strong></a></td><td><span class='sev' style='background:#C0392B'>HIGH</span> <small>8.1</small></td><td>lodash 4.17.20</td><td><strong style='color:#C0392B'>Really exposed</strong></td></tr>
@@ -879,7 +879,7 @@
   <tr class="detail"><td colspan="6">
     <div>Action Pack: Possible restoration of destroyed sessions in Action Dispatch CacheStore</div>
     
-    <div class="why"><strong>Why Probably exposed:</strong> Ships inside rails, devise, which the app uses; the app does not load it directly. The app&#39;s own code does not name `ActionDispatch::Session::CacheStore`, `ActionDispatch::Session::CookieStore`, `ActionDispatch::Session::MemCacheStore`, but this gem works on every request, so that does not make it safe.</div>
+    <div class="why"><strong>Why Probably exposed:</strong> Ships inside rails, devise, which the app uses; the app does not load it directly. The app&#39;s own code does not name `ActionDispatch::Session::CacheStore`, `ActionDispatch::Session::MemCacheStore`, but this gem works on every request, so that does not make it safe.</div>
     
     
     <small><a href="https://github.com/advisories/GHSA-2586-8ghr-69fj">GitHub advisory GHSA-2586-8ghr-69fj</a> · <a href="https://nvd.nist.gov/vuln/detail/CVE-2026-126076">NVD CVE-2026-126076</a> · <a href="https://osv.dev/vulnerability/GHSA-2586-8ghr-69fj">OSV GHSA-2586-8ghr-69fj</a> · <a href="https://github.com/rails/rails/security/advisories/GHSA-2586-8ghr-69fj">github.com</a> · <a href="https://github.com/rails/rails/commit/5bb5ec66ed8faaf590ffe1222d7a5eb6e9d050f5">fix commit (github.com)</a> · <a href="https://github.com/rails/rails/commit/d479192cf88a8b30a335a8bc25188a2d8e0f8d9f">fix commit (github.com)</a> · <a href="https://github.com/rails/rails">github.com</a> · <a href="https://github.com/rails/rails/releases/tag/v8.0.5.2">release notes (github.com)</a> · published 2026-11-10 · first seen here 2026-12-26</small>
@@ -999,7 +999,7 @@
   <tr class="detail"><td colspan="6">
     <div>Loofah: Mutation XSS in the HTML5 scrubbers through unescaped attribute values</div>
     
-    <div class="why"><strong>Why Probably exposed:</strong> Ships inside rails, devise, which the app uses; the app does not load it directly. The app&#39;s own code does not call `Loofah.html5_fragment`, `Loofah.html5_document`, `Loofah::Helpers.sanitize`, the part the advisory names.</div>
+    <div class="why"><strong>Why Probably exposed:</strong> Ships inside rails, devise, which the app uses; the app does not load it directly. The app&#39;s own code does not call `Loofah.html5_fragment`, `Loofah.html5_document`, the part the advisory names.</div>
     
     
     <small><a href="https://github.com/advisories/GHSA-h6v6-rg66-fqj4">GitHub advisory GHSA-h6v6-rg66-fqj4</a> · <a href="https://nvd.nist.gov/vuln/detail/CVE-2026-126203">NVD CVE-2026-126203</a> · <a href="https://osv.dev/vulnerability/GHSA-h6v6-rg66-fqj4">OSV GHSA-h6v6-rg66-fqj4</a> · <a href="https://github.com/flavorjones/loofah/security/advisories/GHSA-h6v6-rg66-fqj4">github.com</a> · <a href="https://github.com/flavorjones/loofah/pull/324">fix pull request (github.com)</a> · <a href="https://github.com/sparklemotion/nokogiri/pull/3741">fix pull request (github.com)</a> · <a href="https://github.com/flavorjones/loofah/commit/7ba1e7b77e043fb7dc832ef746fcbf83137135e6">fix commit (github.com)</a> · <a href="https://github.com/sparklemotion/nokogiri/commit/635abc8d65c75d594ddf8957fbfbfd822c2c0dbd">fix commit (github.com)</a> · published 2026-11-12 · first seen here 2026-12-26</small>
@@ -1039,7 +1039,7 @@
   <tr class="detail"><td colspan="6">
     <div>Loofah allowed_uri? treats data:text&amp;sol;html as safe text/plain</div>
     
-    <div class="why"><strong>Why Probably exposed:</strong> Ships inside rails, devise, which the app uses; the app does not load it directly. The app&#39;s own code does not call `Loofah::HTML5::Scrub`, the part the advisory names.</div>
+    <div class="why"><strong>Why Probably exposed:</strong> Ships inside rails, devise, which the app uses; the app does not load it directly. The app&#39;s own code does not call `Loofah::HTML5::Scrub.allowed_uri?`, the part the advisory names.</div>
     
     
     <small><a href="https://github.com/advisories/GHSA-jcff-cj73-4w4f">GitHub advisory GHSA-jcff-cj73-4w4f</a> · <a href="https://nvd.nist.gov/vuln/detail/CVE-2026-126206">NVD CVE-2026-126206</a> · <a href="https://osv.dev/vulnerability/GHSA-jcff-cj73-4w4f">OSV GHSA-jcff-cj73-4w4f</a> · <a href="https://github.com/flavorjones/loofah/security/advisories/GHSA-jcff-cj73-4w4f">github.com</a> · <a href="https://github.com/flavorjones/loofah/pull/324">fix pull request (github.com)</a> · <a href="https://github.com/flavorjones/loofah/commit/ad92002966053309f83b550861e2ef04bc714744">fix commit (github.com)</a> · <a href="https://github.com/flavorjones/loofah">github.com</a> · <a href="https://github.com/flavorjones/loofah/releases/tag/v2.25.3">release notes (github.com)</a> · published 2026-11-12 · first seen here 2026-12-26</small>
@@ -1099,7 +1099,7 @@
   <tr class="detail"><td colspan="6">
     <div>Loofah allowed_uri? treats javascript&amp;#x3a alert(1) as safe</div>
     
-    <div class="why"><strong>Why Probably exposed:</strong> Ships inside rails, devise, which the app uses; the app does not load it directly. The app&#39;s own code does not call `Loofah::HTML5::Scrub`, the part the advisory names.</div>
+    <div class="why"><strong>Why Probably exposed:</strong> Ships inside rails, devise, which the app uses; the app does not load it directly. The app&#39;s own code does not call `Loofah::HTML5::Scrub.allowed_uri?`, the part the advisory names.</div>
     
     
     <small><a href="https://github.com/advisories/GHSA-p9wj-w8xq-vjx6">GitHub advisory GHSA-p9wj-w8xq-vjx6</a> · <a href="https://nvd.nist.gov/vuln/detail/CVE-2026-126209">NVD CVE-2026-126209</a> · <a href="https://osv.dev/vulnerability/GHSA-p9wj-w8xq-vjx6">OSV GHSA-p9wj-w8xq-vjx6</a> · <a href="https://github.com/flavorjones/loofah/security/advisories/GHSA-p9wj-w8xq-vjx6">github.com</a> · <a href="https://github.com/flavorjones/loofah/pull/324">fix pull request (github.com)</a> · <a href="https://github.com/flavorjones/loofah/commit/62c04841e8252a1b5373afcd2b89fb9b8279e317">fix commit (github.com)</a> · <a href="https://github.com/flavorjones/loofah">github.com</a> · <a href="https://github.com/flavorjones/loofah/releases/tag/v2.25.3">release notes (github.com)</a> · published 2026-11-12 · first seen here 2026-12-26</small>
@@ -1279,7 +1279,7 @@
   <tr class="detail"><td colspan="6">
     <div>Action Mailbox: Possible signature replay in Action Mailbox Mailgun ingress</div>
     
-    <div class="why"><strong>Why Probably exposed:</strong> Ships inside rails, which the app uses; the app does not load it directly. The app&#39;s own code does not call `ActionMailbox::Ingresses::Mailgun::InboundEmailsController::Authenticator`, the part the advisory names.</div>
+    <div class="why"><strong>Why Probably exposed:</strong> Ships inside rails, which the app uses; the app does not load it directly. The app&#39;s own code does not call `ActionMailbox::Ingresses::Mailgun::InboundEmailsController::Authenticator#recent?`, the part the advisory names.</div>
     
     
     <small><a href="https://github.com/advisories/GHSA-5957-c7qm-m469">GitHub advisory GHSA-5957-c7qm-m469</a> · <a href="https://nvd.nist.gov/vuln/detail/CVE-2026-126068">NVD CVE-2026-126068</a> · <a href="https://osv.dev/vulnerability/GHSA-5957-c7qm-m469">OSV GHSA-5957-c7qm-m469</a> · <a href="https://github.com/rails/rails/security/advisories/GHSA-5957-c7qm-m469">github.com</a> · <a href="https://github.com/rails/rails/commit/4aa2ec66822bc4eb8b341a0608f1c90a3e371a34">fix commit (github.com)</a> · <a href="https://github.com/rails/rails/commit/c3a295c5c22266e8ec4d0e664e6923a299235e7a">fix commit (github.com)</a> · <a href="https://github.com/rails/rails">github.com</a> · <a href="https://github.com/rails/rails/releases/tag/v8.0.5.2">release notes (github.com)</a> · published 2026-11-10 · first seen here 2026-12-26</small>

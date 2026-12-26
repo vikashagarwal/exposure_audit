@@ -30,7 +30,7 @@ Why it exists: [AI is making vulnerabilities arrive faster](https://www.linkedin
 
 ```
 $ exposure_audit
-exposure_audit 0.9.0 — /srv/shop (working tree on main (4f2c9a1d0be), with uncommitted changes)
+exposure_audit 0.9.1 — /srv/shop (working tree on main (4f2c9a1d0be), with uncommitted changes)
   1842 packages in 7 sources; scans: vendored_js, bundled_js, assets, osv, bundler_audit, npm_audit, runtimes, services, brakeman, gem_diff, exploits, exposure
   Open findings: 11 (critical 0, high 0, moderate 10, low 1)
   Really exposed: 3 · Probably exposed: 4 · Needs review: 2 · Installed only, safe: 2
@@ -51,7 +51,7 @@ exposure_audit 0.9.0 — /srv/shop (working tree on main (4f2c9a1d0be), with unc
 ```
 
 - [Quick start](#quick-start)
-- [New in 0.9.0](#new-in-090)
+- [New in 0.9](#new-in-09)
 - [Reviewing gem updates before you install them](#reviewing-gem-updates-before-you-install-them)
 - [What it checks](#what-it-checks)
 - [What it does not check](#what-it-does-not-check)
@@ -98,9 +98,13 @@ exposure_audit 0.9.0 — /srv/shop (working tree on main (4f2c9a1d0be), with unc
    exposure_audit init --ci
    ```
 
-## New in 0.9.0
+## New in 0.9
 
-**Corrected verdicts: "Really exposed" now has a real reason.** 0.8.0 was run on 50 public Rails apps and a sample of its
+**0.9.1: fewer false "the app's own code uses it".** All 126 such findings of 0.9.0 on 50 public Rails apps were checked by
+hand: 28 were wrong. Now 3 of 102 are. A method that the advisory recommends, a line that only mentions a class, and a common
+method on some other object no longer count. The findings, their severities and what fails a run stay the same.
+
+**0.9.0: corrected verdicts. "Really exposed" now has a real reason.** 0.8.0 was run on 50 public Rails apps and a sample of its
 verdicts was checked by hand. It often took a name an advisory mentions in passing as proof that the app uses the vulnerable
 code. On those apps, "Really exposed" went from 1,186 findings to 774 and "Installed only, safe" from 888 to 1,530, so your
 numbers will change too. The findings themselves, their severities and what fails a run stay the same.
@@ -682,7 +686,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: audit
-        uses: vikashagarwal/exposure_audit@v0.9.0
+        uses: vikashagarwal/exposure_audit@v0.9.1
         with:
           fail-on: high
           comment: true
@@ -711,7 +715,7 @@ finding at or above `fail-on` counts.
 
 Outputs: `report` (the folder), `sarif`, `open`, `really-exposed` and `new`. It runs on Linux runners and builds its
 image from the version you name, so pinning it to a commit pins everything of ours it runs:
-`vikashagarwal/exposure_audit@<commit> # v0.9.0`.
+`vikashagarwal/exposure_audit@<commit> # v0.9.1`.
 
 To list the findings under the repository's **Security** tab (free for public repositories), add
 `security-events: write` to `permissions` and this step:
@@ -783,7 +787,7 @@ git, npm and pip, for amd64 and arm64. It leaves out **Brakeman**, whose license
 own code is not checked. To add it, if its license suits you:
 
 ```dockerfile
-FROM ghcr.io/vikashagarwal/exposure_audit:0.9.0
+FROM ghcr.io/vikashagarwal/exposure_audit:0.9.1
 RUN gem install --no-document brakeman -v "< 10"
 ```
 

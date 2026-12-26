@@ -1,14 +1,20 @@
 # Changelog
 
-## Unreleased
+## 0.9.1 (2026-12-26)
+
+Why 0.9.1: a correction of 0.9.0's verdicts, nothing new to learn or set. On the same 50 public Rails apps, 27 of 4,192 findings go from "Really exposed" to "Probably exposed" and 3 the other way, so the counts, the badge and the VEX can change a little. The findings and their severities are the same, so `fail_on` fails on what it failed on before.
 
 Fixed:
 
-- **"The app's own code uses it" is wrong less often.** All 126 such findings of 0.9.0 on 50 public Rails apps were checked by hand: 98 were right and 28 wrong. Now there are 102, and 3 of them are wrong. One of the 98 is no longer listed: that app does not meet the advisory's condition. Findings and severities are the same, so what fails a run does not change. In detail:
+- **"The app's own code uses it" is wrong less often.** All 126 such findings of 0.9.0 on 50 public Rails apps were checked by hand: 98 were right and 28 wrong. Now there are 102, and 3 of them are wrong. One of the 98 is no longer listed: that app does not meet the advisory's condition. The rules were made on these apps, so expect a smaller gain on others: it is still a text search, and the report shows the lines it found. In detail:
   - A method that the advisory recommends ("Parse it with `Addressable::URI.heuristic_parse`") or calls not affected (`Sanitize.fragment`) is not taken for the vulnerable one.
   - Ruby methods that end in `!`, `?` or `=` are read from an advisory (`Sanitize#node!`, `Addressable::URI#user=`, for which `URI.new` counts too), and so are methods named without backticks. Before, the class or another method stood in for them.
   - A line that only mentions a class is not a use of it: the order of middleware (`insert_before Rack::Sendfile, Mine`), `is_a?`, `when`, `rescue`, `defined?`, a list of classes, or a patch (`Rack::Request.include(Mine)`). Nor are `config/environments/development.rb` and `test.rb`.
   - A common method (`Zip::File#read`, `URI#user=`) counts only on an object that is named like the class or comes from it, `.match` no longer matches `.match?`, `response.redirect_url` is not Devise's `redirect_url`, and words such as `access_token` prove nothing.
+
+Run time: the same as 0.9.0 (two apps, one of them large, two runs of each in turn).
+
+Upgrade: `gem update exposure_audit`; `~> 0.9.0` in the Gemfile takes it with `bundle update exposure_audit`. GitHub Action: `vikashagarwal/exposure_audit@v0.9.1`.
 
 ## 0.9.0 (2026-12-26)
 
