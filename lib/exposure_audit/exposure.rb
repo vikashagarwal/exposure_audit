@@ -65,6 +65,8 @@ module ExposureAudit
                         content_type content_length file_name file_path user_agent user_id remote_ip].freeze
     # The app's own request and response, which every controller has: `response.redirect_url` is not Devise's method.
     CONTROLLER_OBJECT = /\b(request|response|params|session|cookies|headers|flash)&?\.\z/.freeze
+    # Parts of Devise that a model turns on by name: `devise :confirmable`.
+    DEVISE_MODULES = "confirmable|lockable|omniauthable|recoverable|registerable|rememberable|timeoutable|trackable|validatable"
     # Gems whose `require` name is not the gem's own name.
     REQUIRE_AS = { "rubyzip" => "zip", "pdf-reader" => "pdf/reader", "ruby-saml" => "onelogin/ruby-saml", "ruby-openid" => "openid" }.freeze
 
@@ -181,6 +183,8 @@ module ExposureAudit
         return base unless finding.kind == :package && %w[Yes Likely].include?(base[:verdict])
 
         symbols = named_symbols(finding)
+        off = devise_modules_off(finding)
+        return devise_verdict(base, off, symbols) if off.any?
         return base if symbols.empty?
         return python_code_check(finding, base, symbols) if python_only?(finding)
 
@@ -234,6 +238,35 @@ module ExposureAudit
           hits = []
         end
         named_verdict(base, symbols, hits, finding)
+      end
+
+      # The modules of Devise an advisory is about, when the app turns on none of them. The views that Devise generates
+      # and the schema name `unconfirmed_email` in any app, so those names prove nothing without `:confirmable`.
+      def devise_modules_off(finding)
+        return [] unless finding.affects.any? { |a| a[:package] == "devise" && a[:ecosystem] == "RubyGems" }
+
+        about = finding.summary.to_s.scan(/\b(#{DEVISE_MODULES})\b/i).flatten
+        about = finding.details.to_s.scan(/(?:Devise::Models::|`:)(#{DEVISE_MODULES})\b|\b(#{DEVISE_MODULES})`?\s+module\b/i).flatten.compact if about.empty?
+        about = about.map(&:downcase).uniq
+        about.any? { |m| devise_modules_on.include?(m) } ? [] : about
+      end
+
+      # `devise :confirmable`, `%i[lockable confirmable]`, an item of such a list on its own line, `Devise::Models::Confirmable`.
+      def devise_modules_on
+        @devise_modules_on ||= begin
+          any = DEVISE_MODULES.split("|").map { |m| "[#{m[0].upcase}#{m[0]}]#{m[1..-1]}" }.join("|")
+          lines = @source.grep(any, globs: ["*.rb"], limit: nil).reject { |path, _, text| text =~ COMMENT_LINE || path =~ %r{(\A|/)(spec|test|tests|features)/} }
+          lines.flat_map do |_, _, text|
+            listed = text =~ /%[iIwW]\W|\A[\s\w]+\W*\z/ ? text.scan(/\b(#{DEVISE_MODULES})\b/i) : []
+            (listed + text.scan(/(?:(?<!:):|Models::)(#{DEVISE_MODULES})\b(?![?!])/i)).flatten.map(&:downcase)
+          end.uniq
+        end
+      end
+
+      def devise_verdict(base, off, symbols)
+        names = off.map { |m| "`:#{m}`" }.join(", ")
+        base.merge(verdict: "Likely", named: symbols,
+                   reason: "The advisory is about Devise's #{names}, which the app's own code does not turn on. #{base[:reason]}".strip)
       end
 
       # The line names the class or method without using it: `is_a?(Foo::Bar)`, `insert_before Rack::Sendfile, Mine`,

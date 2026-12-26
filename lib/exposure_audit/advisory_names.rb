@@ -11,7 +11,13 @@ module ExposureAudit
     HEADING = /\A\s*(?:(\#{1,6})\s+(.+?)|\*\*([^*]+)\*\*:?)\s*\z/.freeze
     ADVICE = /\A\W*(?:(?:patch(?:es)?|fix(?:es)?|upgrades?)\s*(?:and|&|\/)\s*)?(?:work-?arounds?|mitigations?|recommend)/i.freeze
     CLEARED = /\A\W*(?:not affected|unaffected)/i.freeze
-    UNAFFECTED = /\b(?:is|are)(?:n't|\s+not)\s+(?:affected|vulnerable|impacted)\b|\b(?:is|are)\s+unaffected\b/i.freeze
+    UNAFFECTED = /\b(?:is|are)(?:n't|\s+not)\s+(?:affected|vulnerable|impacted)\b|\b(?:is|are|remains?|stays?)\s+unaffected\b/i.freeze
+    # "Not affected in the confirmed case:" on a line of its own, about the list below it.
+    CLEARED_LIST = /\A\W*(?:not affected|unaffected)\b[^`]*:\W*\z/i.freeze
+    LIST_ITEM = /\A\s*(?:[-*+]|\d+\.)\s/.freeze
+    # "Applications that always use `Foo.a` or `Foo.b`" (are not affected): these are the safe ones.
+    USERS_OF = /\A\W*(?:applications?|apps?|users?|projects?|code)\s+(?:that|which|who)\s+(?:(?:always|already|exclusively|only|just)\s+)?use\b/i.freeze
+    LIMITED = /\b(?:not|no|never|with|for|in|on|to|from|by|as long as)\b|n't\b/i.freeze
     CONDITION = /\b(if|unless|that|who|which|when|without|only|until|applications?|apps?|users?|versions?)\b/i.freeze
     # What advice tells to use: "Use `Foo.b`", "Parse it with `Foo.b`". Not "if you use `Foo.a`", nor "remove `Foo.a`".
     ADVISED = /(?:\A\W*(?:\d+\.\s*)?|[.;,:]\s+|\b(?:and|or|instead|please|can|should|must|to)\s+)(?:use|switch\s+to|prefer)\b|
@@ -36,7 +42,10 @@ module ExposureAudit
         other = titled.dup
         unaffected = []
         all = titled.dup
+        list = false
         passages(details.to_s).each do |advice, code, text|
+          list = !code && (text =~ CLEARED_LIST || (list && text =~ LIST_ITEM)) ? true : false
+          advice = :cleared if list
           names = names_in(text, code)
           all |= names
           clear = code ? [] : not_affected(text)
@@ -66,6 +75,8 @@ module ExposureAudit
       # "`Foo::Bar` is not affected.", not "`Foo::Bar` is not affected if ..." or "Apps that skip `Foo::Bar` aren't affected."
       def not_affected(sentence)
         before, found, after = sentence.partition(UNAFFECTED)
+        users = before[USERS_OF].to_s
+        before = before[users.length..-1] unless users.empty? || before[users.length..-1] =~ LIMITED
         return [] if found.empty? || before =~ CONDITION || after =~ /\A\s*(if|when|unless|as long as|provided|before|until|in|with)\b/i
 
         names_in(before)

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+Fixed:
+
+- **"The app's own code uses it": two more causes of wrong matches.** Of the 102 such findings of 0.9.1 on 50 public Rails apps, 97 are left; the 5 that are gone were all wrong, and they are "Probably exposed" now. In detail:
+  - An advisory about one of Devise's modules (CVE-2026-32700 is about `:confirmable`) counts only when the app turns that module on. The views that Devise generates name `unconfirmed_email` in every app. The report now says "about Devise's `:confirmable`, which the app's own code does not turn on".
+  - A list under "Not affected in ...:", "`axios.create()` remains unaffected" and "Applications that always use `axios.create()` are not affected" are read for what they say: `axios.create` is not the vulnerable part of CVE-2026-101902.
+- **Corrected numbers for 0.9.0 and 0.9.1.** All 126 findings of 0.9.0 were checked a second time, for what each flaw needs. 93 were right and 33 wrong, not 98 and 28. In 0.9.1, 7 of 102 were wrong, not 3; with the two fixes above, 2 of 97. Both checks were done by an AI assistant that read the advisories and the apps' source; "by hand" in the entries below means that. The gem itself uses no AI.
+
+Run time: one more search, only when an open Devise advisory is about a module: less than a second on the largest of the 50 apps.
+
 ## 0.9.1 (2026-12-26)
 
 Why 0.9.1: a correction of 0.9.0's verdicts, nothing new to learn or set. On the same 50 public Rails apps, 27 of 4,192 findings go from "Really exposed" to "Probably exposed" and 3 the other way, so the counts, the badge and the VEX can change a little. The findings and their severities are the same, so `fail_on` fails on what it failed on before.

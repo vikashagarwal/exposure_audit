@@ -171,4 +171,57 @@ class AdvisoryNamesTest < Minitest::Test
     refute_used(text, "# Runs in every Imgkit worker\nhttp.tap { |h| h.verify_mode = 1 }\n")
     assert_used(text, "Imgkit.configure { |c| c.verify_mode = 1 }\n")
   end
+
+  # CVE-2026-101902 (axios), shortened: the instances that `create` makes are the safe way.
+  CREATED = "## Affected Functionality\n\nAffected:\n\n- Default instance calls: `axios.request({ url })`.\n\nNot affected in the confirmed method PoC:\n\n" \
+            "- `axios.get(url)` and other method aliases.\n- `axios.request({ url, method: 'GET' })`.\n- `axios.create().request({ url })` when it has its own defaults.\n\n" \
+            "## Impact\n\nAn instance created with `axios.create()` remains unaffected. Applications that always use explicit methods, aliases such as " \
+            "`axios.get()`, or instances created through `axios.create()` are not affected by it.\n"
+
+  def test_a_list_of_what_is_not_affected
+    read = ExposureAudit::AdvisoryNames.read("Gadget in the default instance", CREATED)
+    assert_equal ["axios.request"], read[:all] - read[:advised] - read[:unaffected] - ["axios.get"]
+    assert_includes read[:unaffected], "axios.create"
+    # The list ends where the next paragraph starts.
+    read = ExposureAudit::AdvisoryNames.read("", "Not affected:\n\n- `Foo.safe`\n\nThe flaw is in `Foo.load`.\n\n- `Foo.open` calls it.\n")
+    assert_equal ["Foo.safe"], read[:advised]
+  end
+
+  def test_applications_that_use_a_name_and_are_not_affected
+    unaffected = ->(text) { ExposureAudit::AdvisoryNames.read("", text)[:unaffected] }
+    assert_equal ["Foo.safe"], unaffected.call("Applications that only use `Foo.safe` are not affected.")
+    # Here the name is the vulnerable one: only a certain use of it, or none at all, is safe.
+    ["Applications that use `Foo.load` with a fixed path are not affected.", "Applications that don't use `Foo.load` are not affected.",
+     "Apps that use Foo without `Foo.load` aren't affected.", "Users who use `Foo.load` only for their own files are not affected."].each do |text|
+      assert_equal [], unaffected.call(text), text
+    end
+  end
+
+  CONFIRM = "A race condition in Devise's Confirmable module lets an attacker confirm an address. The `confirmation_token` and " \
+            "`unconfirmed_email` fields get out of step.\n"
+  CONFIRM_TITLE = "Devise has a confirmable \"change email\" race condition"
+  CONFIRM_VIEW = "<% if resource.pending_reconfirmation? %><%= resource.unconfirmed_email %><% end %>\n"
+
+  # Devise's generated views name `unconfirmed_email` in every app; only `:confirmable` in a model makes it matter.
+  def test_a_devise_module_that_the_app_does_not_turn_on
+    view = { gem: "devise", title: CONFIRM_TITLE, path: "app/views/devise/registrations/edit.html.erb" }
+    v = refute_used(CONFIRM, CONFIRM_VIEW, **view)
+    assert_equal "Likely", v[:verdict]
+    assert_match(/Devise's `:confirmable`, which the app's own code does not turn on/, v[:reason])
+    v = refute_used(CONFIRM, CONFIRM_VIEW, **view, title: "")
+    assert_match(/does not turn on/, v[:reason])
+
+    user = { gem: "devise", title: CONFIRM_TITLE, path: "app/models/user.rb" }
+    use = "  def pending\n    unconfirmed_email\n  end\n"
+    refute_used(CONFIRM, "class User\n  # Others are :confirmable and :lockable\n  devise :registerable, :lockable\n#{use}end\n", **user)
+    refute_used(CONFIRM, "class User\n  devise :lockable\n  def x\n    devise_mapping.confirmable?\n  end\n#{use}end\n", **user)
+    ["devise :lockable, :confirmable", "devise :lockable,\n         :confirmable", "devise(*%i[lockable confirmable])", "devise(*%i[\n    lockable\n    confirmable\n  ])",
+     "devise(*(:confirmable if ENV['CONFIRM']))", "include Devise::Models::Confirmable"].each do |line|
+      assert_used(CONFIRM, "class User\n  #{line}\n#{use}end\n", **user)
+    end
+  end
+
+  def test_a_devise_advisory_that_is_not_about_a_module
+    assert_used("`Devise::FailureApp` redirects anywhere.", "class Mine < Devise::FailureApp\nend\n", gem: "devise", path: "app/lib/mine.rb")
+  end
 end

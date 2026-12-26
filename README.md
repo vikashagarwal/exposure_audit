@@ -100,12 +100,13 @@ exposure_audit 0.9.1 — /srv/shop (working tree on main (4f2c9a1d0be), with unc
 
 ## New in 0.9
 
-**0.9.1: fewer false "the app's own code uses it".** All 126 such findings of 0.9.0 on 50 public Rails apps were checked by
-hand: 28 were wrong. Now 3 of 102 are. A method that the advisory recommends, a line that only mentions a class, and a common
-method on some other object no longer count. The findings, their severities and what fails a run stay the same.
+**0.9.1: fewer false "the app's own code uses it".** All 126 such findings of 0.9.0 on 50 public Rails apps were checked
+against the apps' source: 33 were wrong. In 0.9.1, 7 of 102 are. A method that the advisory recommends, a line that only
+mentions a class, and a common method on some other object no longer count. The findings, their severities and what fails a
+run stay the same.
 
 **0.9.0: corrected verdicts. "Really exposed" now has a real reason.** 0.8.0 was run on 50 public Rails apps and a sample of its
-verdicts was checked by hand. It often took a name an advisory mentions in passing as proof that the app uses the vulnerable
+verdicts was checked against their source. It often took a name an advisory mentions in passing as proof that the app uses the vulnerable
 code. On those apps, "Really exposed" went from 1,186 findings to 774 and "Installed only, safe" from 888 to 1,530, so your
 numbers will change too. The findings themselves, their severities and what fails a run stay the same.
 
@@ -871,9 +872,11 @@ treats a `.claude/` folder as tooling, like `scripts/` or `docs/`.
 - **The verdict is a heuristic.** It reads code statically. It cannot follow calls built at runtime, and it
   does not know which page loads which copy of a library when there are several. Treat "Probably exposed" as
   "check this".
-- **How often "the app's own code uses it" is right.** On 50 public Rails apps, a random sample checked by hand: 32 of 40 gem
-  findings, and all 14 npm ones. The wrong ones named a class the app uses for something else. The evidence lines show
-  what was matched.
+- **How often "the app's own code uses it" is right.** On 50 public Rails apps, 95 of 97 such findings name code that
+  the app does use. The rules were made on these apps, so expect less on others. It also does not mean that the flaw can be
+  reached: of the 93 right ones in 0.9.0, 32 use that code in the way the flaw needs. In 53 a condition is missing, such as
+  a value that a user controls, and in 8 the code alone can't tell. An AI assistant checked them by reading the advisories
+  and the apps' source; the gem itself uses no AI. The evidence lines show what was matched.
 - **Copied libraries are found by their version banner.** A file with the banner stripped, or a library
   missing from the list in `lib/exposure_audit/vendored_js.rb`, is not seen.
 - **Bundles are read for banners, not unpacked.** Inside a built webpack or esbuild file, a library is seen
