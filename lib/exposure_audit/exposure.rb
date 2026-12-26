@@ -20,6 +20,8 @@ module ExposureAudit
                          document.write eval JSON.parse toString valueOf undefined function hasOwnProperty].freeze
     # A line that is only a comment (Ruby, JavaScript, CSS, HTML, ERB): it can name code without calling it.
     COMMENT_LINE = %r{\A\s*(#|//|/?\*|<!--|<%#)}.freeze
+    # Rails settings that production never loads.
+    NOT_PRODUCTION = %r{(\A|/)config/environments/(development|test)\.rb\z}.freeze
     # Files that are themselves a library copy or a built bundle, not code the app's developers wrote.
     LIBRARY_FILE = %r{(\A|/)(\.yarn|vendor|node_modules|dist|build|public/packs|public/assets|archive|plugins|libs?/js|libs|third[-_]?party|spec|test|__tests__)/|[.-]min\.js\z|\.(test|spec|stories|story)\.[a-z]+\z|\.bundle\.|\.chunk\.|\.map\z}.freeze
     # The same folders and files as git pathspec globs, so the search for advisory-named code never reads
@@ -40,7 +42,7 @@ module ExposureAudit
     # `Object.keys`, `path.resolve`), so finding them in the app proves nothing.
     RUBY_OWN = %w[Array BasicObject Base64 Benchmark BigDecimal CGI CSV Class Comparable Date DateTime Digest Dir ENV ERB Encoding
                   Enumerable Errno Etc Fiber File FileUtils Float GC Hash IO IPAddr Integer JSON Kernel Logger Marshal Method Module
-                  Monitor Mutex Net Object ObjectSpace Open3 OpenSSL Pathname Proc Process Psych Queue Ractor Random Rational Regexp
+                  Monitor Mutex Net Object ObjectSpace Open3 OpenSSL Pathname Proc Process Psych Queue Ractor Random Rational Regexp Resolv
                   Ruby RubyVM SecureRandom Set Shellwords Signal Socket String StringIO Struct Symbol TCPServer TCPSocket Tempfile
                   Thread Time Timeout URI YAML Zlib Rails Gem Bundler].freeze
     JS_OWN = %w[Array ArrayBuffer Atomics BigInt Boolean Buffer DataView Date Document Element Error Function Headers Infinity Intl JSON
@@ -58,6 +60,11 @@ module ExposureAudit
                      %w[rails railties actionpack actionview activesupport activerecord activestorage]).freeze
     # JavaScript objects that advisories write in examples (`config.headers`, `options.path`): any app has them.
     JS_EXAMPLE_OBJECT = /\A(\w*[cC]onfig|\w*[oO]ptions|opts|settings|props|params|args|descriptor|entry|utils?|node|obj|instance|ctx|context)\z/.freeze
+    # Words with an underscore that many apps have for their own purposes: a column, a parameter, a setting.
+    EVERYDAY_WORDS = %w[secret_key_base access_token refresh_token auth_token api_key client_id client_secret redirect_uri redirect_url
+                        content_type content_length file_name file_path user_agent user_id remote_ip].freeze
+    # The app's own request and response, which every controller has: `response.redirect_url` is not Devise's method.
+    CONTROLLER_OBJECT = /\b(request|response|params|session|cookies|headers|flash)&?\.\z/.freeze
     # Gems whose `require` name is not the gem's own name.
     REQUIRE_AS = { "rubyzip" => "zip", "pdf-reader" => "pdf/reader", "ruby-saml" => "onelogin/ruby-saml", "ruby-openid" => "openid" }.freeze
 
@@ -80,24 +87,16 @@ module ExposureAudit
 
     # Names of the vulnerable code the advisory mentions: `Foo::Bar`, `obj.method()`, `getSemanticHTML`.
     def named_symbols(finding)
-      text = "#{finding.summary}\n#{finding.details}"
-      pkgs = finding.affects.map { |a| a[:package].to_s.downcase }
-      ticked = text.scan(/`([^`\n]{3,80})`/).flatten
-      consts = text.scan(/\b([A-Z][a-zA-Z0-9]+(?:::[A-Z][a-zA-Z0-9]+)+)\b/).flatten
-      found = (ticked + consts).map { |t| t.strip.sub(/\(.*\)\z/, "") }.select do |t|
-        t =~ /\A[A-Za-z_$][\w$]*(?:(?:::|\.|#)[A-Za-z_$][\w$]*)*\z/ && !pkgs.include?(t.downcase) &&
-          (t.include?("::") || t.include?(".") || t.include?("#") || t.length >= 8) &&
-          !GENERIC_SYMBOLS.include?(t) && !GENERIC_SYMBOLS.include?(t.split(/\.|#/).last)
-      end.uniq
-      # `public_send` or `Authorization` alone matches ordinary app code. When the advisory also names the
-      # library's own code (`ImageProcessing::Vips`, `_.template`), only those names decide.
-      qualified = found.select { |t| t =~ /::|\.|#/ }
-      names = qualified.empty? ? found : qualified
-      if python_only?(finding)
-        names = names.reject { |t| t =~ PYTHON_FILE_NAME || (t.include?(".") && PYTHON_BUILTINS.include?(t.split(".").first)) }
+      read = AdvisoryNames.read(finding.summary, finding.details)
+      all = read[:all] - read[:unaffected]
+      # `Node#[]=` cannot be searched for, but it says that a mere `Node` is not what the advisory is about.
+      operators = all.grep(/[.#]\[\]=?\z/).map { |t| t.split(/[.#]/).first }
+      # With nothing else to go by, a recommended name or that class still shows which part of the package it is about.
+      [all - operators - read[:advised], all - operators, all | operators].each do |some|
+        names = usable_names(some, finding)
+        return names.first(8) if names.any?
       end
-      names = own_names(names, finding) unless python_only?(finding)
-      names.first(8)
+      []
     end
 
     # Only the names that belong to the vulnerable package itself.
@@ -106,10 +105,34 @@ module ExposureAudit
     end
 
     private
+      def usable_names(all, finding)
+        pkgs = finding.affects.map { |a| a[:package].to_s.downcase }
+        ruby = finding.affects.any? { |a| a[:ecosystem] == "RubyGems" }
+        found = all.select do |t|
+          t =~ AdvisoryNames::NAME && (t !~ /[!?=]\z/ || (ruby && ruby_method?(t, pkgs))) && !pkgs.include?(t.downcase) &&
+            (t.include?("::") || t.include?(".") || t.include?("#") || t.length >= 8) &&
+            !GENERIC_SYMBOLS.include?(t) && !GENERIC_SYMBOLS.include?(t.split(/\.|#/).last) && t !~ /\A(Object|Array|Function)\.prototype\b/
+        end
+        # `public_send` or `Authorization` alone matches ordinary app code. When the advisory also names the
+        # library's own code (`ImageProcessing::Vips`, `_.template`), only those names decide.
+        qualified = found.select { |t| t =~ /::|\.|#/ }
+        names = qualified.empty? ? found : qualified
+        return own_names(names, finding) unless python_only?(finding)
+
+        names.reject { |t| t =~ PYTHON_FILE_NAME || (t.include?(".") && PYTHON_BUILTINS.include?(t.split(".").first)) }
+      end
+
+      # `Foo::Bar#baz=`, `authorize!`; not `Symbol#blank?`, nor an option written `cert=`.
+      def ruby_method?(name, gems)
+        return name !~ /=\z/ unless name =~ /[.#]/
+
+        !RUBY_OWN.include?(name[/\A\w+/]) || gems.any? { |g| squash(name).start_with?(squash(g)) }
+      end
+
       def own_ruby_names(names, finding)
         gems = finding.affects.map { |a| squash(a[:package]) }.uniq
         names = names.select do |t|
-          next t =~ /_|[a-z][A-Z]/ && t != "secret_key_base" unless t =~ /::|\.|#/
+          next t =~ /_|[a-z][A-Z]/ && !EVERYDAY_WORDS.include?(t) unless t =~ /::|\.|#/
           next false if t !~ /\A[A-Z]/ || t =~ HOST_OR_FILE || t =~ /(Error|Exception)\z/
 
           root = squash(t.split(/::|\.|#/).first)
@@ -118,7 +141,9 @@ module ExposureAudit
 
           gems.include?(root) || !locked_names.include?(root)
         end
-        others = names.reject { |t| t =~ /\.(new|parse|open|call)\z/ }
+        # `URI.new(user: x)` sets the same thing as `uri.user = x`.
+        setters = names.grep(/#\w+=\z/).map { |t| "#{t.split('#').first}.new" }
+        others = names.reject { |t| t =~ /\.(new|parse|open|call)\z/ && !setters.include?(t) }
         names = others if others.any? { |t| t =~ /[.#]/ }
         # `Zip::File#read` says more than `Zip::File`: with a method named, the class alone is not enough.
         with_method = names.select { |t| t =~ /[a-z]/ && t =~ /[.#]/ }.map { |t| t.split(/[.#]/).first }
@@ -165,8 +190,17 @@ module ExposureAudit
           # The whole name (`_.flatten`, `jQuery.globalEval`); the last part alone only when it is long and
           # distinctive (`drilldown.breadcrumbs` set as an option is written `breadcrumbs:`).
           last = sym.split(/\.|#|::/).last.to_s
-          if ruby && sym.include?("#")
-            [sym, "[.&]#{Regexp.escape(last)}([^A-Za-z0-9_]|$)", last]
+          if ruby && sym =~ /[.#]\w+=\z/
+            # a setter: `Addressable::URI#origin=` is written `uri.origin = x`, `Pagy::I18n.locale=` with its class
+            word = last.chomp("=")
+            owner = sym.include?("#") ? "\\." : "(^|[^A-Za-z0-9_$:.])(::)?#{Regexp.escape(sym[/\A.*\./])}"
+            [sym, "#{owner}#{word}[[:space:]]*(\\|\\||&&)?=(?![=~>])", word]
+          elsif ruby && sym.include?("#")
+            # `.match` is not `.match?`, and `&redirect_url=` in an address is not a call
+            call = sym.split("#").last
+            [sym, "(\\.|&:)#{Regexp.escape(call)}(?![A-Za-z0-9_?!])", call]
+          elsif ruby && sym =~ /\A[a-z_]\w*[!?]\z/
+            [sym, "(^|[^A-Za-z0-9_$])#{Regexp.escape(sym)}", sym]
           elsif sym.include?("::") || ruby
             # Not the tail of a longer namespace (Signet::OAuth2::Client is not OAuth2::Client); a leading :: is fine.
             [sym, "(^|[^A-Za-z0-9_$:]|(?<![A-Za-z0-9_$])::)#{Regexp.escape(sym.sub('#', '.'))}(?!::[A-Z])([^A-Za-z0-9_$]|$)", sym.sub("#", ".")]
@@ -188,8 +222,9 @@ module ExposureAudit
         needles = wanted.map(&:last).uniq.sort
         hits = wanted.flat_map do |sym, pattern, needle|
           @source.grep_within(needles, pattern, dirs: dirs, globs: globs, limit: 80, exclude: SKIP_FOR_NAMED, needle: needle)
-                 .reject { |path, _, text| path =~ LIBRARY_FILE || path =~ TOOLING_DIR || library_copy?(path) || text =~ COMMENT_LINE }
-                 .select { |path, _, _| names_library?(path, sym, finding, ruby) }
+                 .reject { |path, _, text| path =~ LIBRARY_FILE || path =~ TOOLING_DIR || path =~ NOT_PRODUCTION || library_copy?(path) || text =~ COMMENT_LINE }
+                 .reject { |_, _, text| ruby && only_mentioned?(text, sym, finding) }
+                 .select { |path, _, text| names_library?(path, sym, finding, ruby, symbols) && (!ruby || right_object?(path, text, sym)) }
                  .first(3)
                  .map { |h| h + [sym] }
         end
@@ -201,9 +236,55 @@ module ExposureAudit
         named_verdict(base, symbols, hits, finding)
       end
 
+      # The line names the class or method without using it: `is_a?(Foo::Bar)`, `insert_before Rack::Sendfile, Mine`,
+      # `Foo::Bar.prepend(Patch)`, a list of classes, or `response.redirect_url` for another object's method.
+      def only_mentioned?(text, sym, finding)
+        if sym =~ /[#]/
+          return false if finding.affects.any? { |a| EVERY_REQUEST.include?(a[:package]) || RAILS_PARTS.include?(a[:package]) }
+
+          before = text.split(/(?<=\.)#{Regexp.escape(sym.split('#').last.chomp('='))}\b/)
+          return before.size > 1 && before[0..-2].all? { |b| b =~ CONTROLLER_OBJECT }
+        end
+        return false unless sym =~ /::[A-Z]\w*\z/ && text.include?(sym)
+        return true if text =~ /\A\s*[\[(]?\s*(::)?[A-Z][\w:]*\s*(,\s*(::)?[A-Z][\w:]*\s*)+,?\s*[\])]?\s*\z/
+
+        name = "(?:::)?#{Regexp.escape(sym)}(?![\\w:])"
+        rest = text.gsub(/\.(insert_before|insert_after|insert|move_before|move_after|swap|delete)[\s(]+#{name}/, "")
+                   .gsub(/\b(is_a\?|kind_of\?|instance_of\?|defined\?)[\s(]+#{name}/, "")
+                   .gsub(/\b(when|rescue)\s+([A-Z][\w:]*\s*,\s*)*#{name}/, "")
+                   .gsub(/#{name}\s*(===|\.(include|prepend|extend|class_eval|module_eval|superclass|name)\b)/, "")
+        !rest.include?(sym)
+      end
+
+      # A common method (`Zip::File#read`, `Addressable::URI#user=`) is called on many objects: the one here must be
+      # named like the class (`zip_file.read`, `uri.user = x`), or come from it (`x = Addressable::URI.parse(y)`).
+      def right_object?(path, text, sym)
+        receiver, meth = sym.split("#")
+        return true if meth.nil? || distinctive?(meth) || text.include?(receiver) || text.include?("&:#{meth}")
+
+        object = text[/(\w+)[?!]?&?\.#{Regexp.escape(meth.chomp('='))}(?!\w)/, 1]
+        return false unless object
+
+        kind = receiver.split("::").last.downcase
+        return true if object.downcase.split("_").any? { |w| w.size > 2 && (kind.start_with?(w) || w.start_with?(kind) || w[0, 4] == kind[0, 4]) }
+
+        code_of(path) =~ /\b#{object}\s*(\|\|)?=[^=~\n][^\n]*#{Regexp.escape(receiver)}\b|\b#{Regexp.escape(receiver)}\b[^\n]*\|[^|\n]*\b#{object}\b[^|\n]*\|/ ? true : false
+      end
+
+      # `get_input_stream`, not `read`: found almost only where the library is used.
+      def distinctive?(meth)
+        meth.length >= 10 && meth.include?("_")
+      end
+
+      # The file without its comment lines: a comment about Puma does not make `http.verify_mode` Puma's.
+      def code_of(path)
+        @code_of ||= {}
+        @code_of[path] ||= @source.read(path).to_s.each_line.reject { |l| l =~ COMMENT_LINE }.join
+      end
+
       # A name on its own is not proof: `.read` or `escape:` is everywhere. The file must also name the library's
       # class (Ruby), or import the package (JavaScript, unless a page loads the library as a global).
-      def names_library?(path, sym, finding, ruby)
+      def names_library?(path, sym, finding, ruby, symbols)
         @names_library ||= {}
         if ruby
           return true if sym.include?("::") && !sym.include?("#")
@@ -212,17 +293,20 @@ module ExposureAudit
           # A common method (`Zip::File#read`): the file must name that very class. A distinctive one
           # (`Entry#get_input_stream`): naming the library is enough.
           receiver, meth = sym.split("#")
-          distinctive = meth.nil? || (meth.length >= 10 && meth.include?("_"))
-          return false if !distinctive && !receiver.include?("::")
+          distinctive = meth.nil? || distinctive?(meth)
+          # `Sanitize#node!`: a gem's main class has no `::`, and few methods end in `!`.
+          own_class = meth.to_s.end_with?("!") && finding.affects.any? { |a| squash(a[:package]) == squash(receiver) }
+          return false if !distinctive && !receiver.include?("::") && !own_class
 
           roots = if !distinctive then [receiver]
                   elsif sym =~ /\A[A-Z]/ && sym.include?("::") then [sym.split("::").first]
-                  else finding.affects.map { |a| a[:package].split(/[-_]/).map(&:capitalize).join }
+                  else # rubyzip's code is under `Zip`, as the advisory's other names say
+                    (finding.affects.map { |a| a[:package].split(/[-_]/).map(&:capitalize).join } + symbols.grep(/\A[A-Z]\w*::/).map { |s| s.split("::").first }).uniq
                   end
           key = [path, roots]
           return @names_library[key] if @names_library.key?(key)
 
-          text = @source.read(path).to_s
+          text = code_of(path)
           @names_library[key] = roots.any? { |r| text =~ /\b#{Regexp.escape(r)}\b/i }
         else
           return true unless finding.affects.all? { |a| a[:origin] == :lockfile }
@@ -230,7 +314,7 @@ module ExposureAudit
           key = [path, finding.affects.map { |a| a[:package] }.uniq]
           return @names_library[key] if @names_library.key?(key)
 
-          text = @source.read(path).to_s
+          text = code_of(path)
           @names_library[key] = key.last.any? { |n| text =~ %r{(from\s+|require\(\s*|import\s*\(?\s*)['"]#{Regexp.escape(n)}(/[^'"]*)?['"]} }
         end
       end

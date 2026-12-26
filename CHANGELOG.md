@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+Fixed:
+
+- **"The app's own code uses it" is wrong less often.** All 126 such findings of 0.9.0 on 50 public Rails apps were checked by hand: 98 were right and 28 wrong. Now there are 102, and 3 of them are wrong. One of the 98 is no longer listed: that app does not meet the advisory's condition. Findings and severities are the same, so what fails a run does not change. In detail:
+  - A method that the advisory recommends ("Parse it with `Addressable::URI.heuristic_parse`") or calls not affected (`Sanitize.fragment`) is not taken for the vulnerable one.
+  - Ruby methods that end in `!`, `?` or `=` are read from an advisory (`Sanitize#node!`, `Addressable::URI#user=`, for which `URI.new` counts too), and so are methods named without backticks. Before, the class or another method stood in for them.
+  - A line that only mentions a class is not a use of it: the order of middleware (`insert_before Rack::Sendfile, Mine`), `is_a?`, `when`, `rescue`, `defined?`, a list of classes, or a patch (`Rack::Request.include(Mine)`). Nor are `config/environments/development.rb` and `test.rb`.
+  - A common method (`Zip::File#read`, `URI#user=`) counts only on an object that is named like the class or comes from it, `.match` no longer matches `.match?`, `response.redirect_url` is not Devise's `redirect_url`, and words such as `access_token` prove nothing.
+
 ## 0.9.0 (2026-12-26)
 
 Why 0.9.0: verdicts change, and with them the counts, the badge and the VEX states. On 50 public Rails apps with 4,716 findings, "Really exposed" went from 1,186 to 774, "Probably exposed" from 2,642 to 2,412 and "Installed only, safe" from 888 to 1,530; 132 findings moved up, not down. The findings and their severities are the same, so `fail_on` fails on what it failed on before. Nothing is removed. One thing can stop a run that worked: a `--config` file that does not exist, which was ignored without a word.
