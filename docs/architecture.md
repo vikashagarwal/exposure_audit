@@ -32,7 +32,7 @@ Lookups send package names, versions, advisory ids and the public source address
 
 | Step | File | What it does |
 |---|---|---|
-| 1 | `source.rb` | The project: files on disk, or `--ref` read with `git show` / `git ls-tree`. Lists files (skipping `node_modules` and the like), reads them as UTF-8 with LF line endings, and runs the searches the exposure check needs (`git grep`, or a Ruby walk outside git). |
+| 1 | `source.rb` | The project: files on disk, or `--ref` read with `git show` / `git ls-tree`. Lists files (skipping `node_modules` and the like), reads them as UTF-8 with LF line endings (bytes that are not UTF-8 become U+FFFD), and runs the searches the exposure check needs (`git grep`, or a Ruby walk outside git). |
 | 2–3 | `lockfiles.rb` | Finds and parses every lockfile: `Gemfile.lock` (with `CHECKSUMS`), Rails 2 `config.gem`, vendored Rails and gems, `package-lock.json` v1–v3, `yarn.lock`, `pnpm-lock.yaml`, `bun.lock`, Python lockfiles, GitHub Actions workflows. Each package records its parents (who pulls it in) and its checksum. |
 | 2–3 | `vendored_js.rb` | JavaScript libraries copied into the project, found by their version banner; libraries inside built bundles and source maps. |
 | 2–3 | `assets.rb` | What Rails asset pipelines load without a lockfile: import-map pins, CDN `<script>`/`<link>` tags, the library inside asset gems. |

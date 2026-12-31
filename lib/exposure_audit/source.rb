@@ -46,7 +46,8 @@ module ExposureAudit
     end
 
     # File bytes as UTF-8 text with Windows line endings (CRLF, from a checkout with core.autocrlf) made LF,
-    # so every parser sees the same text on every OS. Works on the bytes: invalid UTF-8 cannot raise here.
+    # so every parser sees the same text on every OS. Works on the bytes: invalid UTF-8 cannot raise here, but a
+    # regex on it does, so callers scrub what they hand on.
     def self.text(bytes)
       s = bytes.frozen? ? bytes.dup : bytes
       s.force_encoding(Encoding::BINARY)
@@ -75,40 +76,42 @@ module ExposureAudit
     end
 
     # Every file path relative to root. Tracked files for git (plus untracked ones on disk when
-    # scanning the working tree); a plain walk otherwise. node_modules and the like are skipped.
+    # scanning the working tree); a plain walk otherwise. node_modules and the like are skipped. A name that is
+    # not UTF-8 is listed with U+FFFD in it, so that file itself cannot be read.
     def files
       @files ||= begin
         list = if @ref
           out, = Open3.capture2("git", "-C", @root, "ls-tree", "-r", "--name-only", "-z", @ref)
-          out.split("\0")
+          names(out)
         elsif @git
           out, = Open3.capture2("git", "-C", @root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-          out.split("\0").select { |f| File.file?(File.join(@root, f)) }
+          names(out).select { |f| File.file?(File.join(@root, f)) }
         else
           walk
         end
-        list.reject { |f| f.split("/").any? { |part| SKIP_DIRS.include?(part) } }.sort
+        list.map(&:scrub).reject { |f| f.split("/").any? { |part| SKIP_DIRS.include?(part) } }.sort
       end
     end
 
+    # A file's text, always valid UTF-8: bytes that are not (a Latin-1 comment) become U+FFFD.
     def read(path)
       if @ref
         out, status = Open3.capture2("git", "-C", @root, "show", "#{@ref}:#{path}", binmode: true, err: File::NULL)
-        status.success? ? Source.text(out) : nil
+        status.success? ? Source.text(out).scrub : nil
       else
         full = File.join(@root, path)
-        File.file?(full) ? Source.text(File.binread(full)) : nil
+        File.file?(full) ? Source.text(File.binread(full)).scrub : nil
       end
     end
 
-    # First bytes of a file (for version banners in vendored libraries).
+    # First bytes of a file (for version banners in vendored libraries), scrubbed: the cut can split a character.
     def head(path, bytes = 4096)
       if @ref
         data = read(path)
         data && data[0, bytes]
       else
         full = File.join(@root, path)
-        File.file?(full) ? Source.text(File.open(full, "rb") { |f| f.read(bytes) }.to_s) : nil
+        File.file?(full) ? Source.text(File.open(full, "rb") { |f| f.read(bytes) }.to_s).scrub : nil
       end
     end
 
@@ -172,6 +175,11 @@ module ExposureAudit
     end
 
     private
+      # The file names in git's NUL-separated output, split as bytes: one bad name cannot raise here.
+      def names(out)
+        out.b.split("\0".b).map { |f| f.force_encoding(Encoding::UTF_8) }
+      end
+
       # regex: an extended regex, or an Array of plain strings (any of them). cap: the most hits a Ruby
       # search collects (git grep has none).
       def all_hits(regex, dirs, globs, only_matching, exclude, cap = 5000)
@@ -189,7 +197,7 @@ module ExposureAudit
       def walk
         out = []
         Find.find(@root) do |full|
-          rel = full[@root.size..-1].to_s.sub(%r{\A/}, "")
+          rel = full[@root.size..-1].to_s.scrub.sub(%r{\A/}, "")
           if File.directory?(full)
             Find.prune if SKIP_DIRS.include?(File.basename(full)) && full != @root
             next
@@ -245,10 +253,8 @@ module ExposureAudit
           next if globs && globs.none? { |g| File.fnmatch(g, File.basename(f), File::FNM_EXTGLOB) }
           next if skip.any? { |g| Source.glob_match?(g, f) }
           text = read(f) or next
-          next unless text.valid_encoding?
+          next if text[0, 8000].include?("\0") # a binary file, as git grep -I tells them
           text.each_line.with_index(1) do |l, i|
-            next unless l.valid_encoding?
-
             if only_matching
               l.scan(re) { out << [f, i, Regexp.last_match(0)] }
             elsif l =~ re

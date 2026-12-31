@@ -422,7 +422,6 @@ aws-sdk-ssoadmin
 aws-sdk-ssooidc
 aws-sdk-states
 aws-sdk-storagegateway
-aws-sdk-sts
 aws-sdk-support
 aws-sdk-supportapp
 aws-sdk-swf
@@ -692,7 +691,6 @@ dependabot-nuget
 dependabot-omnibus
 dependabot-pub
 dependabot-python
-dependabot-swift
 dependabot-terraform
 deprecation_toolkit
 derailed_benchmarks
@@ -1201,6 +1199,7 @@ makara
 marcel
 marginalia
 matrix
+maxmind-db
 maxminddb
 mechanize
 memoist
@@ -1368,6 +1367,7 @@ opentelemetry-instrumentation-que
 opentelemetry-instrumentation-rack
 opentelemetry-instrumentation-rails
 opentelemetry-instrumentation-rake
+opentelemetry-instrumentation-rdkafka
 opentelemetry-instrumentation-redis
 opentelemetry-instrumentation-resque
 opentelemetry-instrumentation-restclient
@@ -1844,9 +1844,9 @@ sysrandom
 systemu
 table_print
 tailwindcss-rails
+tailwindcss-ruby
 tanuki_emoji
 tapioca
-telephone_number
 telesign
 telesignenterprise
 temple

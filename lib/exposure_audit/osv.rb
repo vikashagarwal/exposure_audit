@@ -88,7 +88,8 @@ module ExposureAudit
       [label, score, vector || Array(vuln["severity"]).first&.dig("score")]
     end
 
-    # Versions that fix this package, lowest first; only those above the installed version.
+    # Versions that fix this package, lowest first; only those above the installed version. A GIT range names
+    # commits, not versions.
     def fixed_versions(vuln, pkg)
       entries = if pkg.ecosystem == GithubActions::ECOSYSTEM
                   GithubActions.entries(vuln, pkg)
@@ -97,7 +98,7 @@ module ExposureAudit
                     a.dig("package", "name").to_s.downcase == pkg.name.to_s.downcase && a.dig("package", "ecosystem") == pkg.ecosystem
                   end
                 end
-      fixes = entries.flat_map { |a| Array(a["ranges"]).flat_map { |r| Array(r["events"]).map { |e| e["fixed"] } } }.compact.uniq
+      fixes = entries.flat_map { |a| Array(a["ranges"]).reject { |r| r["type"] == "GIT" }.flat_map { |r| Array(r["events"]).map { |e| e["fixed"] } } }.compact.uniq
       mine = Version.parse(pkg.version)
       fixes.select { |f| (v = Version.parse(f)) && (mine.nil? || v > mine) }.sort_by { |f| Version.parse(f) }
     end

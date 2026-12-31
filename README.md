@@ -30,7 +30,7 @@ Why it exists: [AI is making vulnerabilities arrive faster](https://www.linkedin
 
 ```
 $ exposure_audit
-exposure_audit 0.9.1 — /srv/shop (working tree on main (4f2c9a1d0be), with uncommitted changes)
+exposure_audit 0.9.2 — /srv/shop (working tree on main (4f2c9a1d0be), with uncommitted changes)
   1842 packages in 7 sources; scans: vendored_js, bundled_js, assets, osv, bundler_audit, npm_audit, runtimes, services, brakeman, gem_diff, exploits, exposure
   Open findings: 11 (critical 0, high 0, moderate 10, low 1)
   Really exposed: 3 · Probably exposed: 4 · Needs review: 2 · Installed only, safe: 2
@@ -99,6 +99,11 @@ exposure_audit 0.9.1 — /srv/shop (working tree on main (4f2c9a1d0be), with unc
    ```
 
 ## New in 0.9
+
+**0.9.2: no crash on files in another encoding, and two kinds of wrong findings gone.** One Latin-1 character in a `Gemfile`,
+`Dockerfile` or copied library stopped the scan. An action pinned to the commit that fixes an advisory is no longer reported
+because the comment beside it is old, and other findings on a commit say that the version comes from the comment. An advisory
+about a Devise module counts as used only when the app turns that module on.
 
 **0.9.1: fewer false "the app's own code uses it".** All 126 such findings of 0.9.0 on 50 public Rails apps were checked
 against the apps' source: 33 were wrong. In 0.9.1, 7 of 102 are. A method that the advisory recommends, a line that only
@@ -169,7 +174,7 @@ already ran the attacker's code on every machine that installed it. Remove it, a
 | In the workflow | What happens |
 |---|---|
 | `actions/cache@v4.0.2` | checked as 4.0.2 |
-| `actions/cache@<commit> # v4.0.2` | checked as 4.0.2: the version in the comment, as Dependabot and Renovate write it. The comment is trusted; the commit itself is not looked up |
+| `actions/cache@<commit> # v4.0.2` | checked as 4.0.2: the version in the comment, as Dependabot and Renovate write it. The comment is trusted, and the finding says so; the commit itself is not looked up. Only a commit that the advisory names as its fix is known not to be affected, whatever the comment says |
 | `actions/cache@<commit>`, or `# v4` beside it | not checked: write the full version in the comment |
 | `actions/cache@v4`, `@main` | not checked: the tag moves, so the workflow does not say which version runs |
 
@@ -687,7 +692,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: audit
-        uses: vikashagarwal/exposure_audit@v0.9.1
+        uses: vikashagarwal/exposure_audit@v0.9.2
         with:
           fail-on: high
           comment: true
@@ -716,7 +721,7 @@ finding at or above `fail-on` counts.
 
 Outputs: `report` (the folder), `sarif`, `open`, `really-exposed` and `new`. It runs on Linux runners and builds its
 image from the version you name, so pinning it to a commit pins everything of ours it runs:
-`vikashagarwal/exposure_audit@<commit> # v0.9.1`.
+`vikashagarwal/exposure_audit@<commit> # v0.9.2`.
 
 To list the findings under the repository's **Security** tab (free for public repositories), add
 `security-events: write` to `permissions` and this step:
@@ -788,7 +793,7 @@ git, npm and pip, for amd64 and arm64. It leaves out **Brakeman**, whose license
 own code is not checked. To add it, if its license suits you:
 
 ```dockerfile
-FROM ghcr.io/vikashagarwal/exposure_audit:0.9.1
+FROM ghcr.io/vikashagarwal/exposure_audit:0.9.2
 RUN gem install --no-document brakeman -v "< 10"
 ```
 

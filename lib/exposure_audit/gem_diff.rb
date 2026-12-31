@@ -245,7 +245,7 @@ module ExposureAudit
 
             path = f.full_name
             data = f.read.to_s
-            files[path] = Source.text(data) if path =~ TEXT && data.bytesize < 2_000_000 && !data.include?("\0".b)
+            files[path] = Source.text(data).scrub if path =~ TEXT && data.bytesize < 2_000_000 && !data.include?("\0".b)
           end
         end
       end

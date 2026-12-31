@@ -151,6 +151,38 @@ class AdvisoryMatchingTest < Minitest::Test
     end
   end
 
+  # pypa/gh-action-pypi-publish: a comment can still say v1.14.0 beside the commit of v1.14.3, which the advisory names as its fix.
+  def test_a_commit_the_advisory_names_as_its_fix_is_not_reported
+    old = "c" * 40
+    vuln = advisory("a/b", [{ "introduced" => "0" }, { "fixed" => "1.14.3" }])
+    vuln["affected"].first["ranges"] << { "type" => "GIT", "repo" => "https://github.com/a/b", "events" => [{ "introduced" => "0" }, { "fixed" => SHA }] }
+    found = lambda do |*refs|
+      m = ExposureAudit::Lockfiles.parse_github_actions(refs.map { |r| "  - uses: #{r}\n" }.join, ".github/workflows/ci.yml", nil)
+      stub(A, :advisories, [vuln]) { A.scan(m.packages) }.map(&:id)
+    end
+    assert_equal [], found.call("a/b@#{SHA} # v1.14.0")
+    assert_equal [], found.call("a/b/sub@#{SHA.upcase} # v1.14.0")
+    assert_equal ["GHSA-a-b"], found.call("a/b@#{old} # v1.14.0"), "another commit"
+    number = Marshal.load(Marshal.dump(vuln)) # a commit id that starts with digits reads like a version
+    number["affected"].first["ranges"].last["events"].last["fixed"] = "7" * 40
+    assert_equal ["1.14.3"], ExposureAudit::Osv.build(number, [action("a/b", "1.14.0")]).affects.first[:fixed_in], "a commit is not a version"
+    assert_equal ["GHSA-a-b"], found.call("a/b@v1.14.0"), "a tag"
+    assert_equal ["GHSA-a-b"], found.call("a/b@#{SHA} # v1.14.0", "a/b@v1.14.0"), "one use is the fix, the other is not"
+  end
+
+  def test_a_finding_says_when_the_version_comes_from_a_comment
+    config = ExposureAudit::Config.new("scans" => ExposureAudit::Config::SCANS.map { |s| [s, %w[github_actions exposure].include?(s)] }.to_h)
+    reason = lambda do |ref|
+      with_files(".github/workflows/ci.yml" => "steps:\n  - uses: #{ref}\n") do |src|
+        stub(A, :advisories, [advisory("a/b", [{ "introduced" => "0" }, { "fixed" => "2.0.0" }])]) do
+          ExposureAudit::Scanner.new(src.root, config).run.findings.first.exposure[:reason]
+        end
+      end
+    end
+    assert_includes reason.call("a/b@#{SHA} # v1.0.0"), "1.0.0 is what the comment beside commit #{SHA[0, 12]} says; the commit itself was not looked up"
+    refute_includes reason.call("a/b@v1.0.0"), "comment"
+  end
+
   def test_actions_that_were_not_checked_are_said_so
     config = ExposureAudit::Config.new("scans" => ExposureAudit::Config::SCANS.map { |s| [s, s == "github_actions"] }.to_h)
     text = "steps:\n  - uses: a/b@v1.0.0\n  - uses: actions/checkout@v4\n  - uses: actions/stale@#{SHA}\n"

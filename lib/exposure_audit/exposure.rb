@@ -386,7 +386,10 @@ module ExposureAudit
         when :vendored_js then vendored_js(affect)
         when :bundled_js then bundled_js(affect)
         when :github_action
-          { verdict: "Needs review", reason: "Runs in CI (#{affect[:lockfile]}), not in the app. A vulnerable action can leak the workflow's secrets and tokens, so check whether the advisory's part is used.", evidence: [] }
+          reason = "Runs in CI (#{affect[:lockfile]}), not in the app. A vulnerable action can leak the workflow's secrets and tokens, so check whether the advisory's part is used."
+          commits = affect[:note].to_s.scan(/@(\h{12})\h{28,}/).flatten.uniq
+          reason += " #{affect[:version]} is what the comment beside commit #{commits.join(', ')} says; the commit itself was not looked up, so check that first." if commits.any?
+          { verdict: "Needs review", reason: reason, evidence: [] }
         when :importmap then importmap(affect)
         when :cdn then cdn(affect)
         when :asset_gem then asset_gem(affect)

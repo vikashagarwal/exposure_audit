@@ -141,7 +141,7 @@ module ExposureAudit
         break if size.zero?
 
         line = size > 4 ? bytes.byteslice(at + 4, size - 4).to_s : ""
-        out << Source.text($1) if line =~ %r{\A\h{40,64} refs/tags/(\S+)}
+        out << Source.text($1).scrub if line =~ %r{\A\h{40,64} refs/tags/(\S+)}
         at += [size, 4].max
       end
       out

@@ -21,7 +21,7 @@ module ExposureAudit
       log&.call("GitHub Actions: #{packages.uniq(&:key).size} action versions against #{list.size} advisories")
       packages.group_by(&:key).values.flat_map do |pkgs|
         list.map do |vuln|
-          hit = pkgs.select { |p| affects?(vuln, p) }
+          hit = pkgs.select { |p| affects?(vuln, p) && !at_fix?(vuln, p) }
           Osv.build(vuln, hit) unless hit.empty?
         end.compact
       end
@@ -46,6 +46,15 @@ module ExposureAudit
 
     def affects?(vuln, pkg)
       entries(vuln, pkg).any? { |a| in_range?(a, pkg.version) }
+    end
+
+    # Every use is pinned to a commit the advisory names as its fix: not affected, whatever version the comment
+    # beside it says.
+    def at_fix?(vuln, pkg)
+      ranges = entries(vuln, pkg).flat_map { |a| Array(a["ranges"]) }.select { |r| r["type"] == "GIT" }
+      fixes = ranges.flat_map { |r| Array(r["events"]).map { |e| e["fixed"] } }.compact.map(&:downcase)
+      refs = pkg.note.to_s.split(", ").map { |ref| ref.split("@", 2).last.to_s.downcase }
+      refs.any? && refs.all? { |ref| fixes.include?(ref) }
     end
 
     # The advisory's entries about this action. One for owner/repo covers every path in it; one for
