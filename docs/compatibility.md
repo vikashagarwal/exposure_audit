@@ -74,7 +74,7 @@ Brakeman that supports it:
 | 3.2 – 4.0 | 8.x | `gem install exposure_audit` or the Gemfile |
 | 3.1 | 7.x | same |
 | 3.0 | 6.x | same |
-| 2.6 – 2.7 | 5.4 | Gemfile as is. With `gem install`, install Brakeman first: `gem install brakeman -v 5.4.1` |
+| 2.6 – 2.7 | 5.4 | Gemfile as is. With `gem install`, install Brakeman first: `gem install brakeman -v 5.4.1`. On the Ruby that comes with macOS: [three commands](#the-ruby-that-comes-with-macos) |
 | 2.5 | 5.4 | Gemfile as is. With `gem install`, first: `gem install thor -v 1.2.2 && gem install brakeman -v 5.4.1` |
 | 2.4 | 5.1 | Gemfile as is. With `gem install`, first: `gem install thor -v 1.2.2 && gem install brakeman -v 5.1.2` |
 | 2.3 | 4.10 | Gemfile as is. With `gem install`, first: `gem install thor -v 1.2.2 && gem install brakeman -v 4.10.1` |
@@ -93,6 +93,22 @@ ref, Task Scheduler) have their own tests. `git` is needed for `--ref`, `--base`
 review; `npm`, `python3` with pip and `crontab` only for the scans or scheduling that use them. Each one that is missing is skipped with a note that says what to
 install.
 
+### The Ruby that comes with macOS
+
+That is Ruby 2.6 with a RubyGems from 2019. It asks for the newest bundler, which needs Ruby 3.2, so `gem install exposure_audit`
+alone stops with "bundler requires Ruby version >= 3.2.0". Install the last bundler and Brakeman for Ruby 2.6 first:
+
+```bash
+gem install --user-install bundler -v 2.4.22
+gem install --user-install brakeman -v 5.4.1
+gem install --user-install exposure_audit
+export PATH="$(ruby -e 'print Gem.user_dir')/bin:$PATH"   # add to ~/.zshrc
+```
+
+The `bundle` command of that Ruby may then be 2.4.22 too. With a newer Ruby from Homebrew, rbenv, rvm or asdf, `gem install exposure_audit` is enough.
+
+### Linux
+
 On Ubuntu or Debian, with the system Ruby:
 
 ```bash
@@ -103,6 +119,8 @@ sudo apt install npm python3-pip cron  # optional: npm audit, unpinned Python re
 ```
 
 rbenv, rvm, asdf and Docker images such as `ruby:3.4` need no `--user-install` and no PATH change.
+
+### Windows
 
 On Windows, install Ruby with [RubyInstaller](https://rubyinstaller.org/) (Ruby+Devkit 3.x) and
 [Git for Windows](https://git-scm.com/download/win), then in PowerShell or a Command Prompt:

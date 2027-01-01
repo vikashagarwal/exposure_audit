@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.4 (2027-01-01)
+
+Why 0.9.4: documentation only. The scans, their results and the run time are the same as in 0.9.3, so there is no need to update if 0.9.3 is installed.
+
+Fixed:
+
+- **Installing on the Ruby that comes with macOS (2.6).** `gem install exposure_audit` stopped with "bundler requires Ruby version >= 3.2.0", and the steps for Ruby 2.6 did not say how to get past it. The [compatibility page](docs/compatibility.md#the-ruby-that-comes-with-macos) has the three commands that work. The steps for Ruby 2.3 to 2.7 elsewhere were run again and are right as they were.
+
 ## 0.9.3 (2027-01-01)
 
 Why 0.9.3: fixes only. **A check that passed because nothing could be looked up now fails.** And two kinds of findings that cannot affect the app go to "Installed only, safe", so the counts, the badge and the VEX can change. The findings and their severities are the same.

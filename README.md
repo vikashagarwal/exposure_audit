@@ -30,7 +30,7 @@ Why it exists: [AI is making vulnerabilities arrive faster](https://www.linkedin
 
 ```
 $ exposure_audit
-exposure_audit 0.9.3 — /srv/shop (working tree on main (4f2c9a1d0be), with uncommitted changes)
+exposure_audit 0.9.4 — /srv/shop (working tree on main (4f2c9a1d0be), with uncommitted changes)
   1842 packages in 7 sources; scans: vendored_js, bundled_js, assets, osv, bundler_audit, npm_audit, runtimes, services, brakeman, gem_diff, exploits, exposure
   Open findings: 11 (critical 0, high 0, moderate 10, low 1)
   Really exposed: 3 · Probably exposed: 4 · Needs review: 2 · Installed only, safe: 2
@@ -75,6 +75,7 @@ exposure_audit 0.9.3 — /srv/shop (working tree on main (4f2c9a1d0be), with unc
    ```
 
    Or try it without installing, on Ruby 3.2 or newer: `gem exec exposure_audit`.
+   On the Ruby that comes with macOS, it takes [three commands](docs/compatibility.md#the-ruby-that-comes-with-macos).
 
 2. **Run** it in the app's folder. It reads files only: it never boots the app or installs anything.
 
@@ -99,6 +100,9 @@ exposure_audit 0.9.3 — /srv/shop (working tree on main (4f2c9a1d0be), with unc
    ```
 
 ## New in 0.9
+
+**0.9.4: install steps for the Ruby that comes with macOS**, where `gem install exposure_audit` alone stops with "bundler requires
+Ruby version >= 3.2.0" ([the three commands](docs/compatibility.md#the-ruby-that-comes-with-macos)). The scans are the same as in 0.9.3.
 
 **0.9.3: a check no longer passes because nothing was checked.** With `fail_on` set and OSV.dev out of reach, the run found
 nothing and passed. It now exits with [status 2](#usage) and names the scans that did not run. Advisories on the Java build of
@@ -223,6 +227,8 @@ Or on its own, without touching the app:
 ```bash
 gem install exposure_audit
 ```
+
+On the Ruby that comes with macOS (2.6), use [these three commands](docs/compatibility.md#the-ruby-that-comes-with-macos) instead.
 
 Brakeman and bundler-audit come with the gem, so the app does not need either in its Gemfile. `npm audit`
 needs `npm` on the PATH; without it, that one scan is skipped with a note.
@@ -707,7 +713,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: audit
-        uses: vikashagarwal/exposure_audit@v0.9.3
+        uses: vikashagarwal/exposure_audit@v0.9.4
         with:
           fail-on: high
           comment: true
@@ -736,7 +742,7 @@ finding at or above `fail-on` counts.
 
 Outputs: `report` (the folder), `sarif`, `open`, `really-exposed` and `new`. It runs on Linux runners and builds its
 image from the version you name, so pinning it to a commit pins everything of ours it runs:
-`vikashagarwal/exposure_audit@<commit> # v0.9.3`.
+`vikashagarwal/exposure_audit@<commit> # v0.9.4`.
 
 To list the findings under the repository's **Security** tab (free for public repositories), add
 `security-events: write` to `permissions` and this step:
@@ -808,7 +814,7 @@ git, npm and pip, for amd64 and arm64. It leaves out **Brakeman**, whose license
 own code is not checked. To add it, if its license suits you:
 
 ```dockerfile
-FROM ghcr.io/vikashagarwal/exposure_audit:0.9.3
+FROM ghcr.io/vikashagarwal/exposure_audit:0.9.4
 RUN gem install --no-document brakeman -v "< 10"
 ```
 
