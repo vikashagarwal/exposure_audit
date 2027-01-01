@@ -11,6 +11,7 @@ module ExposureAudit
   # Neither lists a version line any more once its support has ended.
   module RuntimeAdvisories
     NODE_URL = "https://raw.githubusercontent.com/nodejs/security-wg/main/vuln/core/index.json"
+    RUNTIMES = %w[ruby node].freeze
 
     module_function
 

@@ -102,6 +102,7 @@ module ExposureAudit
             end
           rescue Error => e
             notes << "NVD lookup for #{p.name} #{p.version} failed: #{e.message}"
+            scans[p.origin.to_s] = "#{scans[p.origin.to_s]}, but the lookup failed for #{p.name} #{p.version}"
           end
         end
         packages.select { |p| copied.include?(p.origin) && VendoredJs::UNMAINTAINED[p.name] }.uniq(&:key).each do |p|
@@ -114,6 +115,7 @@ module ExposureAudit
       tool(:npm_audit, scans, notes, findings) { Tools.npm_audit(@source, manifests, @config, log: @log) } if @config.scan?(:npm_audit) && @config.scan?(:npm)
 
       runtimes = []
+      unchecked = Hash.new { |h, k| h[k] = [] }
       if @config.scan?(:runtimes) || @config.scan?(:services)
         pins = @config.scan?(:runtimes) ? Runtimes.detect(@source, manifests) : []
         services = @config.scan?(:services) ? Runtimes.detect_services(@source) : []
@@ -139,6 +141,9 @@ module ExposureAudit
               rescue Error, Psych::Exception => e
                 notes << "#{name}: lookup for #{prod[:label]} #{pin.version} failed: #{e.message}"
                 info[:error] = e.message
+                # Ruby's and Node.js's own lists are the ones to go by; for the rest there is only NVD.
+                own_list = RuntimeAdvisories::RUNTIMES.include?(pin.runtime)
+                unchecked[info[:kind]] << "#{prod[:label]} #{pin.version}" if own_list ? name != "NVD" : name == "NVD"
               end
             end
             found.each { |f| f.eol = info[:eol] }
@@ -150,9 +155,9 @@ module ExposureAudit
           runtimes << info
         end
         if @config.scan?(:runtimes)
-          scans["runtimes"] = "#{pins.size - services.size} pinned versions#{frameworks.empty? ? '' : ", #{frameworks.size} framework#{frameworks.size == 1 ? '' : 's'}"}"
+          scans["runtimes"] = "#{pins.size - services.size} pinned versions#{frameworks.empty? ? '' : ", #{frameworks.size} framework#{frameworks.size == 1 ? '' : 's'}"}" + lookup_failed(unchecked["runtime"])
         end
-        scans["services"] = "#{services.size} image versions" if @config.scan?(:services)
+        scans["services"] = "#{services.size} image versions#{lookup_failed(unchecked['service'])}" if @config.scan?(:services)
       end
 
       tool(:brakeman, scans, notes, findings) { Tools.brakeman(@source, @config, log: @log) } if @config.scan?(:brakeman)
@@ -236,6 +241,10 @@ module ExposureAudit
     end
 
     private
+      def lookup_failed(names)
+        names.empty? ? "" : ", but the CVE lookup failed for #{names.uniq.join(', ')}"
+      end
+
       # The last run's report names every vulnerable package and file: read as the app's code, it would make them look used.
       def own_report(config)
         root = Pathname.new(@source.root)

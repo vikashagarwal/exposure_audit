@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.9.3 (2027-01-01)
+
+Why 0.9.3: fixes only. **A check that passed because nothing could be looked up now fails.** And two kinds of findings that cannot affect the app go to "Installed only, safe", so the counts, the badge and the VEX can change. The findings and their severities are the same.
+
+Fixed:
+
+- **`fail_on` no longer passes when nothing was checked.** With OSV.dev out of reach, `--fail-on low` found nothing and exited with status 0. It now exits with status 2 and names the scans that did not run; a finding at or above `fail_on` is still status 1. Without `fail_on` nothing changes. `bundler_audit`, `npm_audit` and `exploits` do not count, as they only add to other scans, and `gem_diff` counts only when `gem_diff.fail_on` is not `none`.
+- **"Not checked" was missing for some failed lookups.** The CVE lookup of a pinned Ruby, Node.js, Python or server version, and OSV.dev's answer on copied JavaScript, bundles and CDN libraries, were listed as checked when they had failed.
+- **Advisories on JRuby only.** Seven advisories on Nokogiri and msgpack are about their Java build, which only JRuby uses; two of them were "Really exposed" in an app on standard Ruby. They are "Installed only, safe" now, unless `Gemfile.lock` lists java or a version, Docker or CI file names JRuby.
+- **CVEs of libraries that come with Ruby and are gems too.** REXML, URI, resolv and ERB CVEs of the pinned Ruby were "Probably exposed" although `Gemfile.lock` had a fixed version, which is the one Bundler loads. They are "Installed only, safe" now.
+
+Run time: no measurable difference.
+
+Upgrade: `gem update exposure_audit`; `~> 0.9.0` in the Gemfile takes it with `bundle update exposure_audit`. GitHub Action: `vikashagarwal/exposure_audit@v0.9.3`. A CI job with `fail-on` can now fail with status 2 when a lookup fails or Brakeman cannot run: run it again, or turn that scan off with `--skip`.
+
 ## 0.9.2 (2026-12-31)
 
 Why 0.9.2: fixes only, nothing new to learn or set. A scan that stopped on a file in another encoding now finishes, and can list findings it never got to. A GitHub Actions finding on a commit that is already the fix is gone. 5 of 102 "the app's own code uses it" findings on 50 public Rails apps go from "Really exposed" to "Probably exposed", so the counts, the badge and the VEX can change a little.

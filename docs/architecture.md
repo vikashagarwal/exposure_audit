@@ -40,12 +40,13 @@ Lookups send package names, versions, advisory ids and the public source address
 | 4 | `runtime_advisories.rb` | CVEs of the pinned Ruby and Node.js from the projects' own lists (the ruby-advisory-db that bundler-audit downloads, and Node.js's security-wg), because NVD leaves many newer ones without version data. |
 | 4 | `osv.rb` | One OSV.dev batch query for every gem, npm and PyPI package, then each advisory's details (cached for a day). |
 | 4 | `github_actions.rb` | GitHub Actions: OSV.dev's whole advisory list for them (one zip, cached for a day), with the version ranges compared here, because OSV.dev's query by version does not answer for most of them. |
-| 4 | `advisory_db.rb` | The ruby-advisory-db: updated with git by bundler-audit or, without git, downloaded as one archive into this gem's own cache. |
+| 4 | `advisory_db.rb` | The ruby-advisory-db: updated with git by bundler-audit or, without git, downloaded as one archive into this gem's own cache. Also says which gem a CVE of Ruby is about (`gems_for`). |
 | 4 | `tools.rb` | Brakeman, bundler-audit and npm audit, run as separate processes, their output read as findings. |
 | 5 | `cvss.rb`, `cvss4.rb` | The score from a CVSS 3.x or 4.0 vector, for advisories that give no rating or one below their score. |
 | 5 | `finding.rb` | A finding: ids, severity, CVSS, what it affects and where, fixed versions. `Scanner#merge` joins the same advisory found under different ids or by several scanners. |
 | 6 | `exploits.rb` | CISA KEV catalog and FIRST EPSS scores (cached for a day). OSV `MAL-` advisories are marked malicious in `Scanner#mark_malicious`. |
 | 7 | `exposure.rb` | The verdict for each finding: Really exposed, Probably exposed, Needs review, Installed only (with why: development/test/build environment, unused copy, tooling script). Looks for `require`/`import` lines, view and layout tags, and the code an advisory names, leaving out names that do not belong to the package (`own_names`) and lines that only mention a class (`only_mentioned?`). `advisory_names.rb` reads the names from the advisory's text and tells which ones it recommends or calls not affected. |
+| 7 | `jruby.rb` | Is an advisory about a gem's Java build only, and could the app run on JRuby? |
 | 7 | `python_modules.rb` | The names Python code imports a PyPI package by (`yaml` for pyyaml). |
 | 8 | `history.rb` | `history.json` in the report folder: what was open last time, so the report can say what is new and what was fixed. Ignores from the config are applied right after, in `Scanner#run`. |
 | 9 | `gem_diff.rb` | For each gem added or updated since `--base` (default `HEAD`), downloads the old and new `.gem` from rubygems.org, reads them with RubyGems' tar reader, and compares metadata and files for risky changes. Also takes gems just added to the `Gemfile`; gems locked to another gem server are left out (`from_rubygems`). |
@@ -53,7 +54,7 @@ Lookups send package names, versions, advisory ids and the public source address
 | 9 | `release_source.rb` | For each updated gem: does the version have a tag in its source repository (read over HTTPS as `git ls-remote --tags` does, no git needed) and a signature on rubygems.org, when the versions before it had them. |
 | 10 | `base_compare.rb` | `--new-only` or `--format comment` with `--base`: scans the base ref for what is needed and marks which findings it already had. |
 | 10 | `fix_commands.rb` | The command or the line to change for each Fix first row, and what holds the package back, from the lockfiles alone. |
-| 10 | `remediation.rb` | **Fix first** (one action per vulnerable package, in priority order) and **What was checked** (every scan's status). |
+| 10 | `remediation.rb` | **Fix first** (one action per vulnerable package, in priority order) and **What was checked** (every scan's status), and which scans that did not run make a `fail_on` check worthless (`blind_spots`). |
 | 10 | `report.rb` | HTML (one self-contained page), Markdown, JSON, SARIF, `packages.csv`, the CI summary, the pull request comment and the badge. |
 | 10 | `cyclonedx.rb` | CycloneDX 1.5 SBOM (components, hashes, dependency graph) and VEX (analysis state, justification, evidence). |
 | — | `Dockerfile`, `docker/run.rb`, `docker/action.rb`, `docker/github_api.rb`, `action.yml` | The Docker image and the GitHub Action (inputs, base commit, job summary, annotations; the comment and the badge, the only things it writes to GitHub). Not part of the gem. |

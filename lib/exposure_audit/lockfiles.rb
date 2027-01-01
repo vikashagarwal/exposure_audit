@@ -114,8 +114,11 @@ module ExposureAudit
                     integrity: (checksums[name] && checksums[name][0] == version ? checksums[name][1] : nil))
       end
       ruby = text[/^RUBY VERSION\s*\n\s*ruby ([\d.]+)/, 1]
+      jruby = text =~ /^RUBY VERSION\s*\n\s*ruby .*jruby/i ? ["jruby"] : []
+      platforms = text[/^PLATFORMS\s*\n((?: +\S.*\n?)+)/, 1].to_s.split("\n").map(&:strip) + jruby
       Manifest.new(path: path, kind: :gemfile_lock, packages: packages, unpinned: [], error: nil).tap do |m|
         m.define_singleton_method(:ruby_version) { ruby }
+        m.define_singleton_method(:platforms) { platforms }
         m.define_singleton_method(:gem_groups) { groups }
         m.define_singleton_method(:gem_constraints) { constraints }
       end

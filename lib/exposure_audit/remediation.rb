@@ -23,6 +23,10 @@ module ExposureAudit
       "python" => %i[requirements poetry uv pipfile],
       "github_actions" => %i[github_actions]
     }.freeze
+    # Libraries found without a lockfile: a scan finds them, OSV.dev says what is wrong with them.
+    FOUND_LIBRARIES = %w[vendored_js bundled_js assets].freeze
+    # Scans that only add to another one, which counts by itself: a second opinion on the lockfiles, and details on findings.
+    EXTRA = %w[bundler_audit npm_audit exploits exposure].freeze
 
     def plan(result)
       rows = {}
@@ -89,6 +93,8 @@ module ExposureAudit
             [:failed, value.to_s]
           elsif value.to_s =~ /\A(none found|0 (?!advisories)[a-z]|nothing to compare)/
             [:none, value.to_s]
+          elsif osv =~ /fail/ && FOUND_LIBRARIES.include?(name)
+            [:failed, "#{value}, but the OSV.dev lookup failed"]
           else
             [:ran, value.to_s]
           end
@@ -100,6 +106,11 @@ module ExposureAudit
     # The scans that should have run and did not.
     def gaps(result, config)
       coverage(result, config).select { |c| c[:state] == :failed }
+    end
+
+    # Of those, the ones that make a run with fail_on worthless: it would pass because nothing was looked up.
+    def blind_spots(result, config)
+      gaps(result, config).map { |g| g[:scan] }.reject { |s| EXTRA.include?(s) || (s == "gem_diff" && config["gem_diff"]["fail_on"].to_s == "none") }
     end
 
     # "End of life: PostgreSQL 13 (2025-11-13) · ends soon: Rails 8.0 (2027-01-31)", nil when neither applies.

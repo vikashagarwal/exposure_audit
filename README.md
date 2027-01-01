@@ -30,7 +30,7 @@ Why it exists: [AI is making vulnerabilities arrive faster](https://www.linkedin
 
 ```
 $ exposure_audit
-exposure_audit 0.9.2 — /srv/shop (working tree on main (4f2c9a1d0be), with uncommitted changes)
+exposure_audit 0.9.3 — /srv/shop (working tree on main (4f2c9a1d0be), with uncommitted changes)
   1842 packages in 7 sources; scans: vendored_js, bundled_js, assets, osv, bundler_audit, npm_audit, runtimes, services, brakeman, gem_diff, exploits, exposure
   Open findings: 11 (critical 0, high 0, moderate 10, low 1)
   Really exposed: 3 · Probably exposed: 4 · Needs review: 2 · Installed only, safe: 2
@@ -99,6 +99,11 @@ exposure_audit 0.9.2 — /srv/shop (working tree on main (4f2c9a1d0be), with unc
    ```
 
 ## New in 0.9
+
+**0.9.3: a check no longer passes because nothing was checked.** With `fail_on` set and OSV.dev out of reach, the run found
+nothing and passed. It now exits with [status 2](#usage) and names the scans that did not run. Advisories on the Java build of
+a gem, which only JRuby uses, and CVEs of Ruby's own rexml, uri, resolv or erb when `Gemfile.lock` has a fixed version, are
+"Installed only, safe" now.
 
 **0.9.2: no crash on files in another encoding, and two kinds of wrong findings gone.** One Latin-1 character in a `Gemfile`,
 `Dockerfile` or copied library stopped the scan. An action pinned to the commit that fixes an advisory is no longer reported
@@ -292,7 +297,10 @@ bin/rails exposure_audit:init
 
 Exit status: `0` when nothing is at or above `fail_on` and no gem update is as risky as `gem_diff.fail_on`
 (high, by default), `1` when something is, `2` on an error (bad option, unknown ref, unreadable config, `--new-only` with nothing to
-compare with).
+compare with). With `fail_on` set, it is also `2` when nothing was found but a scan that looks for findings could not run,
+such as when OSV.dev cannot be reached: a check must not pass because nothing was checked. The last line names the
+scans; run it again, or turn them off with `--skip`. `bundler_audit`, `npm_audit` and `exploits` do not count, as they only
+add to the other scans.
 
 ## Is the app really exposed?
 
@@ -320,6 +328,11 @@ Where the code is looked for:
 - **Tests, stories and the package manager's own files** (`.yarn/`) are not the app's code.
 - **Python names count only in files that import the package**, so `json.load` is not taken for `yaml.load`.
   Python's own names (`str.format`) are left out.
+- **JRuby only.** Nokogiri, msgpack, Puma and others have a separate Java build for JRuby. An advisory on that build
+  alone is "Installed only, safe" when `Gemfile.lock` lists platforms and java is not one of them, and no version file,
+  Dockerfile or CI file names JRuby.
+- **Libraries that come with Ruby.** A CVE of the pinned Ruby in rexml, uri, erb or another library that is a gem too is
+  "Installed only, safe" when every `Gemfile.lock` of the app has a fixed version of that gem, as Bundler loads that one.
 - **Namespaces must match exactly.** `Signet::OAuth2::Client` does not count as `OAuth2::Client`.
 
 **"Probably exposed" is not "safe".** Rack, Puma and Rails handle every request before your code sees it, so a hole there can
@@ -469,7 +482,8 @@ Packages only installed for development, test or build are left out of it; they 
 
 Every scan, with its status: checked, nothing to check (no such files), turned off, or **did not run** (a tool
 missing, a lookup failed). A scan that did not run puts an amber banner at the top, a "Not checked" line in the
-command-line summary and in `report.md`, so no findings from it is never read as nothing found.
+command-line summary and in `report.md`, so no findings from it is never read as nothing found. With `fail_on` set, the
+run then exits with status 2 instead of 0.
 
 ### Each finding
 
@@ -582,7 +596,8 @@ report:
   recent_days: 30                 # "newly published": advisories published in the last N days
   history: true                   # keep history.json in the report folder, for "new since last run" / "fixed since last run"
 
-# Exit with status 1 when an open, not-ignored finding is at or above this severity.
+# Exit with status 1 when an open, not-ignored finding is at or above this severity, and with status 2 when
+# nothing is but a scan that looks for them could not run (a lookup failed, a tool is missing).
 fail_on: none   # none | low | moderate | high | critical
 
 # Count only new findings for fail_on (--new-only): those the --base ref did not have or, without --base,
@@ -692,7 +707,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: audit
-        uses: vikashagarwal/exposure_audit@v0.9.2
+        uses: vikashagarwal/exposure_audit@v0.9.3
         with:
           fail-on: high
           comment: true
@@ -709,7 +724,7 @@ finding at or above `fail-on` counts.
 | Input | Default | Meaning |
 |---|---|---|
 | `path` | `.` | folder to scan |
-| `fail-on` | `none` | fail the job at or above this severity |
+| `fail-on` | `none` | fail the job at or above this severity, and when a scan that looks for findings could not run ([exit status 2](#usage)) |
 | `new-only` | `true` | on pull requests, count only what the base does not have |
 | `base` | the pull request's base | git ref to compare with |
 | `brakeman` | `true` | check the app's own code too. Brakeman is installed from rubygems.org for the run and has [its own license](#third-party-licenses) |
@@ -721,7 +736,7 @@ finding at or above `fail-on` counts.
 
 Outputs: `report` (the folder), `sarif`, `open`, `really-exposed` and `new`. It runs on Linux runners and builds its
 image from the version you name, so pinning it to a commit pins everything of ours it runs:
-`vikashagarwal/exposure_audit@<commit> # v0.9.2`.
+`vikashagarwal/exposure_audit@<commit> # v0.9.3`.
 
 To list the findings under the repository's **Security** tab (free for public repositories), add
 `security-events: write` to `permissions` and this step:
@@ -793,7 +808,7 @@ git, npm and pip, for amd64 and arm64. It leaves out **Brakeman**, whose license
 own code is not checked. To add it, if its license suits you:
 
 ```dockerfile
-FROM ghcr.io/vikashagarwal/exposure_audit:0.9.2
+FROM ghcr.io/vikashagarwal/exposure_audit:0.9.3
 RUN gem install --no-document brakeman -v "< 10"
 ```
 

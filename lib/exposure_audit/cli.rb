@@ -128,7 +128,8 @@ module ExposureAudit
         files = Report.new(result, config).write(dir, Array(config["report"]["formats"]))
         result.history&.save(run_summary(result, o))
         summary(result, files, config)
-        exit_status(result, config)
+        status = exit_status(result, config)
+        status.zero? ? blind_status(result, config) : status
       end
 
       def apply_options(config, o)
@@ -231,6 +232,18 @@ module ExposureAudit
         end
         result.notes.first(5).each { |n| @out.puts "  note: #{n[0, 200]}" }
         @out.puts "  Report: #{files.first}" unless files.empty?
+      end
+
+      # Nothing found by a scan that did not run must not pass a check.
+      def blind_status(result, config)
+        return 0 if config.fail_on == "none"
+
+        blind = Remediation.blind_spots(result, config)
+        return 0 if blind.empty?
+
+        @out.puts "  Exit status 2: fail_on is set, but #{blind.join(', ')} could not be checked, so nothing found there proves nothing. " \
+                  "Run it again, or turn #{blind.size == 1 ? 'that scan' : 'those scans'} off with --skip #{blind.join(',')}."
+        2
       end
 
       def exit_status(result, config)

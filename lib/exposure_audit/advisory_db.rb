@@ -31,6 +31,28 @@ module ExposureAudit
       File.directory?(File.join(dir, "gems"))
     end
 
+    # The gems an advisory is listed for, by its ids: a flaw in a library that comes with Ruby (rexml, uri) has one file
+    # for Ruby and one for the gem. [{ gem: "rexml", platform: nil, patched: [">= 3.4.2"], unaffected: ["< 3.3.3"] }]
+    def gems_for(ids)
+      files = ids.flat_map { |i| index[i] || [] }.uniq
+      files.map do |file|
+        e = Compat.yaml_load(File.read(file, encoding: "UTF-8"), [Date])
+        { gem: e["gem"].to_s, platform: e["platform"], patched: Array(e["patched_versions"]), unaffected: Array(e["unaffected_versions"]) }
+      end
+    rescue SystemCallError, Psych::Exception
+      []
+    end
+
+    # { "CVE-2025-58767" => [".../gems/rexml/CVE-2025-58767.yml"] }, read once per list.
+    def index
+      dir = path
+      return {} unless there?(dir)
+
+      @index ||= {}
+      @index[dir] ||= inside(File.join(dir, "gems")).select { |d| File.directory?(d) }.flat_map { |d| inside(d) }.select { |f| f.end_with?(".yml") }
+                                                    .group_by { |f| File.basename(f, ".yml") }
+    end
+
     # What a folder holds, as paths. Not Dir[]: in a pattern, the backslashes of a Windows path are escapes.
     def inside(dir)
       (Dir.entries(dir) - %w[. ..]).sort.map { |f| File.join(dir, f) }

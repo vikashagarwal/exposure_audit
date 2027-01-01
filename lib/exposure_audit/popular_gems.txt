@@ -422,6 +422,7 @@ aws-sdk-ssoadmin
 aws-sdk-ssooidc
 aws-sdk-states
 aws-sdk-storagegateway
+aws-sdk-sts
 aws-sdk-support
 aws-sdk-supportapp
 aws-sdk-swf
@@ -1984,7 +1985,6 @@ xcode-install
 xcodeproj
 xcpretty
 xcpretty-travis-formatter
-xcresult
 xml-simple
 xmlrpc
 xpath

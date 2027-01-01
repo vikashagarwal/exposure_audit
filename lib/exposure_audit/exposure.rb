@@ -74,6 +74,7 @@ module ExposureAudit
       @source = source
       @manifests = manifests
       @groups = manifests.select { |m| m.respond_to?(:gem_groups) }.map { |m| [m.path, m.gem_groups] }.to_h
+      @platforms = manifests.select { |m| m.respond_to?(:platforms) }.map { |m| [m.path, m.platforms] }.to_h
       @rails_bundler_require = !source.grep("Bundler\\.require", dirs: ["config"], limit: 1).empty?
       @by_lockfile = manifests.map { |m| [m.path, m.packages.group_by(&:name)] }.to_h
     end
@@ -84,7 +85,7 @@ module ExposureAudit
 
       results = finding.affects.map { |a| assess_one(a) }
       base = results.min_by { |r| EXPOSURE_ORDER.fetch(r[:verdict], 2) } || { verdict: "Needs review", reason: "", evidence: [] }
-      named_code_check(finding, base)
+      java_only(finding, base) || named_code_check(finding, base)
     end
 
     # Names of the vulnerable code the advisory mentions: `Foo::Bar`, `obj.method()`, `getSemanticHTML`.
@@ -107,6 +108,24 @@ module ExposureAudit
     end
 
     private
+      # An advisory on the Java build of a gem, in an app that runs on standard Ruby.
+      def java_only(finding, base)
+        return nil unless finding.kind == :package && base[:verdict] != "Unlikely" && finding.affects.all? { |a| a[:ecosystem] == "RubyGems" }
+        gems = finding.affects.map { |a| a[:package] }.uniq
+        listed = AdvisoryDb.gems_for(finding.all_ids).select { |e| gems.include?(e[:gem]) }
+        marked = listed.any? && listed.all? { |e| e[:platform] == "jruby" } # by the people who keep the ruby-advisory-db
+        return nil unless marked || JRuby.only?(finding)
+
+        why = JRuby.not_used(@platforms, finding.affects.map { |a| a[:lockfile] }.uniq) do
+          @names_jruby = JRuby.named_in_setup?(@source) if @names_jruby.nil? # once: with --ref every file read is a git call
+          @names_jruby
+        end
+        return nil unless why
+
+        { verdict: "Unlikely", why: :environment, evidence: [],
+          reason: "The advisory is about JRuby only, and the app runs on standard Ruby (#{why})." }
+      end
+
       def usable_names(all, finding)
         pkgs = finding.affects.map { |a| a[:package].to_s.downcase }
         ruby = finding.affects.any? { |a| a[:ecosystem] == "RubyGems" }
@@ -691,8 +710,35 @@ module ExposureAudit
                    "these images; not if they only describe local development and production uses another version or a managed service.",
                    evidence: [] }
         end
+        replaced = ruby_library_replaced(f)
+        return replaced if replaced
 
         { verdict: "Likely", reason: "The app runs on this version. Whether it is really exposed depends on whether it uses the affected feature: read the advisory.", evidence: [] }
+      end
+
+      # A flaw in a library that comes with Ruby and is a gem too (rexml, uri, erb): with a fixed version in Gemfile.lock,
+      # Bundler loads that one instead of Ruby's copy. Every Gemfile.lock of the app must have it, in a group that ships.
+      def ruby_library_replaced(f)
+        return nil unless f.affects.all? { |a| a[:package] == "Ruby" }
+
+        locks = @manifests.select { |m| m.kind == :gemfile_lock && File.dirname(m.path) !~ TOOLING_DIR }
+        return nil if locks.empty?
+
+        AdvisoryDb.gems_for(f.all_ids).each do |adv|
+          used = locks.map { |m| m.packages.find { |p| p.name == adv[:gem] && !p.dev } }
+          next unless used.all? { |p| p && fixed_version?(p.version, adv) }
+
+          return { verdict: "Unlikely", why: :unused, evidence: [],
+                   reason: "The flaw is in #{adv[:gem]}, which comes with Ruby and is a gem too. The app loads #{adv[:gem]} " \
+                           "#{used.map(&:version).uniq.join(' and ')} from #{locks.map(&:path).first(3).join(', ')}, which does not have it. " \
+                           "Only scripts run without Bundler use Ruby's own copy." }
+        end
+        nil
+      end
+
+      def fixed_version?(version, adv)
+        v = Version.parse(version)
+        v && (adv[:patched] + adv[:unaffected]).any? { |req| RuntimeAdvisories.satisfied?(req, v) } ? true : false
       end
 
       # Rails loads every gem in the default group at boot when config/application.rb calls Bundler.require.
