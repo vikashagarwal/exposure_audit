@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ruby security advisories grew almost tenfold in 2026. Here is what that did to 50 Rails apps</title>
+<meta name="description" content="In 2025 the Ruby advisory database got 63 new entries. In 2026 it got 610. November alone brought 152, more than twice the whole of 2025.">
+<meta name="author" content="Vikash Agarwal">
+<link rel="canonical" href="https://vikashagarwal.github.io/exposure_audit/rails-study/">
+<meta property="og:type" content="article"><meta property="og:url" content="https://vikashagarwal.github.io/exposure_audit/rails-study/">
+<meta property="og:title" content="Ruby security advisories grew almost tenfold in 2026. Here is what that did to 50 Rails apps"><meta property="og:description" content="In 2025 the Ruby advisory database got 63 new entries. In 2026 it got 610. November alone brought 152, more than twice the whole of 2025.">
+<script>try { if (localStorage.getItem("theme") === "dark") document.documentElement.dataset.theme = "dark" } catch (e) {}</script>
+<style>
+  :root { --ink:#18202B; --muted:#5A6473; --line:#E1E5EB; --bg:#fff; --soft:#F4F6F9; --link:#1F5FBF; --bar:#1F5FBF; --bar-on:#174A96; --draft:#FFF4CC; --draft-ink:#5A4310; }
+  :root[data-theme="dark"] { --ink:#E6EAF0; --muted:#9AA4B2; --line:#2C3542; --bg:#181F28; --soft:#212A35; --link:#7FB0FF; --bar:#338CED; --bar-on:#7FB0FF; --draft:#4A3F12; --draft-ink:#F3E3A8; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { font: 17px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: var(--bg); margin: 0; -webkit-text-size-adjust: 100%; }
+  a { color: var(--link); text-underline-offset: 3px; text-decoration-thickness: 1px; }
+  :focus-visible { outline: 2px solid var(--link); outline-offset: 3px; border-radius: 3px; }
+  .wrap { max-width: 700px; margin: 0 auto; padding: 0 20px; }
+  .draft { background: var(--draft); color: var(--draft-ink); text-align: center; font-size: 14px; padding: 8px 20px; }
+  .top { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding-top: 18px; font-size: 14px; }
+  .top a { color: var(--muted); text-decoration: none; } .top a:hover { text-decoration: underline; }
+  .theme { display: flex; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; flex: none; }
+  .theme button { font: inherit; font-size: 13px; background: transparent; color: var(--muted); border: 0; padding: 5px 12px; cursor: pointer; }
+  .theme button[aria-pressed="true"] { background: var(--soft); color: var(--ink); font-weight: 600; }
+  h1 { font-size: clamp(28px, 5.4vw, 40px); line-height: 1.18; letter-spacing: -.015em; margin: 44px 0 14px; text-wrap: balance; }
+  .by { color: var(--muted); font-size: 15px; margin: 0 0 34px; }
+  h2 { font-size: 23px; line-height: 1.3; letter-spacing: -.005em; margin: 48px 0 10px; text-wrap: balance; }
+  p { margin: 0 0 18px; } ul, ol { margin: 0 0 18px; padding-left: 24px; } li { margin-bottom: 10px; } li::marker { color: var(--muted); }
+  code { font: .88em/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--soft); padding: 2px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+  pre { background: var(--soft); border-radius: 8px; padding: 14px 16px; margin: 0 0 18px; overflow-x: auto; } pre code { background: none; padding: 0; font-size: 15px; }
+  .facts { width: 100%; border-collapse: collapse; margin: 26px 0 30px; }
+  .facts th { text-align: left; font-weight: 400; padding: 11px 20px 11px 0; } .facts td { text-align: right; font-weight: 700; font-size: 20px; white-space: nowrap; padding: 11px 0; }
+  .facts tr { border-top: 1px solid var(--line); } .facts tr:last-child { border-bottom: 1px solid var(--line); }
+  .chart { margin: 30px 0 34px; } figcaption { font-size: 16px; margin-bottom: 26px; }
+  .plot { position: relative; height: 240px; margin-left: 34px; }
+  .grid span { position: absolute; left: 0; right: 0; border-top: 1px solid var(--line); }
+  .grid em { position: absolute; right: 100%; margin-right: 8px; top: -9px; font-style: normal; font-size: 12px; line-height: 18px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .cols, .months { display: grid; grid-template-columns: repeat(24, 1fr); }
+  .cols { position: absolute; inset: 0; } .col { display: flex; align-items: flex-end; justify-content: center; padding: 0 1px; }
+  .col i { position: relative; display: block; width: 100%; max-width: 20px; background: var(--bar); border-radius: 4px 4px 0 0; }
+  .col b { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); font: 600 14px/20px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: var(--bg); padding: 0 4px; }
+  .col.on i { background: var(--bar-on); }
+  .months { margin: 6px 0 0 34px; font-size: 11px; line-height: 16px; color: var(--muted); text-align: center; }
+  .years { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 4px 0 0 34px; font-size: 14px; color: var(--muted); text-align: center; } .years span { border-top: 1px solid var(--line); padding-top: 5px; } .years strong { color: var(--ink); }
+  .tip { position: absolute; z-index: 2; pointer-events: none; background: var(--bg); border: 1px solid var(--line); box-shadow: 0 4px 14px rgba(0,0,0,.14); border-radius: 6px; padding: 5px 10px; font-size: 13px; line-height: 1.4; white-space: nowrap; transform: translate(-50%, -100%); }
+  .tip strong { display: block; font-size: 16px; } .tip span { color: var(--muted); } .tip[hidden] { display: none; }
+  .src, details { font-size: 14px; color: var(--muted); } .src { margin: 14px 0 4px; } summary { cursor: pointer; }
+  .data { border-collapse: collapse; margin-top: 8px; color: var(--ink); font-variant-numeric: tabular-nums; } .data th, .data td { padding: 4px 22px 4px 0; border-bottom: 1px solid var(--line); text-align: right; } .data th:first-child { text-align: left; font-weight: 400; }
+  footer { border-top: 1px solid var(--line); margin-top: 56px; padding: 22px 0 60px; font-size: 14px; color: var(--muted); }
+  @media (max-width: 480px) { body { font-size: 16px; } .months { font-size: 10px; } .plot { height: 200px; } h1 { margin-top: 32px; } .facts td { font-size: 18px; } }
+  @media print { .theme, .draft, details { display: none; } }
+</style></head>
+<body>
+<div class="wrap">
+<div class="top"><a href="https://github.com/vikashagarwal/exposure_audit">exposure_audit</a>
+<div class="theme" role="group" aria-label="Theme"><button type="button" data-t="light">Light</button><button type="button" data-t="dark">Dark</button></div></div>
+<main><article>
+<h1>Ruby security advisories grew almost tenfold in 2026. Here is what that did to 50 Rails apps</h1>
+<p class="by">By <a href="https://github.com/vikashagarwal">Vikash Agarwal</a> · 2 January 2027</p>
+<p>In 2025 the Ruby advisory database got 63 new entries. In 2026 it got 610. November alone brought 152, more than twice the whole of 2025.</p>
+<figure class="chart">
+<figcaption><strong>New entries in the Ruby advisory database, per month</strong></figcaption>
+<div class="plot" tabindex="0" role="group" aria-label="Column chart, 2025 and 2026, per month. 2025: 63 in the year. 2026: 610. The highest month is November 2026 with 152. Use the left and right arrow keys to read each month.">
+<div class="grid" aria-hidden="true"><span style="bottom:0.00%"><em>0</em></span><span style="bottom:25.00%"><em>50</em></span><span style="bottom:50.00%"><em>100</em></span><span style="bottom:75.00%"><em>150</em></span><span style="bottom:100.00%"><em>200</em></span></div><div class="cols"><div class="col" data-m="January 2025" data-n="0"><i style="height:0.00%"></i></div><div class="col" data-m="February 2025" data-n="7"><i style="height:3.50%"></i></div><div class="col" data-m="March 2025" data-n="13"><i style="height:6.50%"></i></div><div class="col" data-m="April 2025" data-n="2"><i style="height:1.00%"></i></div><div class="col" data-m="May 2025" data-n="6"><i style="height:3.00%"></i></div><div class="col" data-m="June 2025" data-n="4"><i style="height:2.00%"></i></div><div class="col" data-m="July 2025" data-n="6"><i style="height:3.00%"></i></div><div class="col" data-m="August 2025" data-n="8"><i style="height:4.00%"></i></div><div class="col" data-m="September 2025" data-n="2"><i style="height:1.00%"></i></div><div class="col" data-m="October 2025" data-n="7"><i style="height:3.50%"></i></div><div class="col" data-m="November 2025" data-n="2"><i style="height:1.00%"></i></div><div class="col" data-m="December 2025" data-n="6"><i style="height:3.00%"></i></div><div class="col" data-m="January 2026" data-n="6"><i style="height:3.00%"></i></div><div class="col" data-m="February 2026" data-n="14"><i style="height:7.00%"></i></div><div class="col" data-m="March 2026" data-n="26"><i style="height:13.00%"></i></div><div class="col" data-m="April 2026" data-n="33"><i style="height:16.50%"></i></div><div class="col" data-m="May 2026" data-n="19"><i style="height:9.50%"></i></div><div class="col" data-m="June 2026" data-n="65"><i style="height:32.50%"></i></div><div class="col" data-m="July 2026" data-n="38"><i style="height:19.00%"></i></div><div class="col" data-m="August 2026" data-n="24"><i style="height:12.00%"></i></div><div class="col" data-m="September 2026" data-n="34"><i style="height:17.00%"></i></div><div class="col" data-m="October 2026" data-n="88"><i style="height:44.00%"></i></div><div class="col" data-m="November 2026" data-n="152"><i style="height:76.00%"><b>152</b></i></div><div class="col" data-m="December 2026" data-n="111"><i style="height:55.50%"></i></div></div><div class="tip" role="status" hidden><strong></strong><span></span></div></div>
+<div class="months" aria-hidden="true"><span>J</span><span>F</span><span>M</span><span>A</span><span>M</span><span>J</span><span>J</span><span>A</span><span>S</span><span>O</span><span>N</span><span>D</span><span>J</span><span>F</span><span>M</span><span>A</span><span>M</span><span>J</span><span>J</span><span>A</span><span>S</span><span>O</span><span>N</span><span>D</span></div>
+<div class="years"><span>2025: <strong>63</strong> in total</span><span>2026: <strong>610</strong> in total</span></div>
+<p class="src">Source: <a href="https://github.com/rubysec/ruby-advisory-db">ruby-advisory-db</a>. Counted on 2 January 2027.</p>
+<details><summary>Show the numbers as a table</summary><table class="data"><thead><tr><th scope=col>Month</th><th scope=col>2025</th><th scope=col>2026</th></tr></thead><tbody><tr><th scope=row>January</th><td>0</td><td>6</td></tr><tr><th scope=row>February</th><td>7</td><td>14</td></tr><tr><th scope=row>March</th><td>13</td><td>26</td></tr><tr><th scope=row>April</th><td>2</td><td>33</td></tr><tr><th scope=row>May</th><td>6</td><td>19</td></tr><tr><th scope=row>June</th><td>4</td><td>65</td></tr><tr><th scope=row>July</th><td>6</td><td>38</td></tr><tr><th scope=row>August</th><td>8</td><td>24</td></tr><tr><th scope=row>September</th><td>2</td><td>34</td></tr><tr><th scope=row>October</th><td>7</td><td>88</td></tr><tr><th scope=row>November</th><td>2</td><td>152</td></tr><tr><th scope=row>December</th><td>6</td><td>111</td></tr></tbody></table></details>
+</figure>
+<p>I wanted to know what that looks like from inside a real app. So I scanned 50 of the most-starred open source Rails apps on GitHub, 35,362 packages in all, on one day.</p>
+<table class="facts"><tr><th scope=row>Apps with at least one open advisory</th><td>47 of 50</td></tr><tr><th scope=row>Open advisories in Ruby gems, in the middle app</th><td>33</td></tr><tr><th scope=row>Of all those gem findings, published in the last 60 days</th><td>77%</td></tr><tr><th scope=row>Published more than a year ago</th><td>3%</td></tr><tr><th scope=row>Have a fixed version to update to</th><td>99%</td></tr></table>
+<h2>This is not neglect</h2>
+<p>Only 3% of the open gem findings are more than a year old. These teams do update. In 14 apps, every open gem finding was at most 30 days old.</p>
+<p>What changed is the speed. The last three months of 2026 brought 351 advisories, more than five times as many as all of 2025. A team that updates once a quarter meets them all at once.</p>
+<h2>Count updates, not advisories</h2>
+<p>The 50 apps had 2,495 open gem findings. They came from 630 out-of-date gems, so one update clears four findings on average. Two gems, Puma and Addressable, made up a quarter of the total.</p>
+<p>A list of 33 advisories looks like a bad week. A list of 10 or 11 gems to update, which is what the middle app really has, looks like a morning.</p>
+<h2>"Does my app use it?" helps less than I hoped</h2>
+<p>I build a free tool, <a href="https://github.com/vikashagarwal/exposure_audit">exposure_audit</a>, that tries to answer this question. I expected a headline like "most of these never touch your code". The truth is less tidy.</p>
+<ul><li><strong>Never runs in production.</strong> 10% of the gem findings are in gems used only for development or tests. For npm packages it is 67%, because most of them are build tools. That is a real saving, mostly on the JavaScript side.</li><li><strong>Your code calls the vulnerable part.</strong> In about 4% of gem findings (89, each checked against the app's source) the app's own code uses the class or method the advisory names. In 32 of those it also uses it in the way the flaw needs. Start there.</li><li><strong>The rest is not automatically safe.</strong> 27% of the gem findings are in Rack, Puma and Rails itself. App code almost never mentions <code>Rack::Multipart::Parser</code>, yet every file upload goes through it. "We don't call it" says nothing about code that runs on every request.</li></ul>
+<h2>My own tool was wrong, too</h2>
+<p>Before trusting the numbers I had random findings checked against the apps' source, and the result was humbling. The version I had released said that 606 findings in these apps hit code the app calls. In the first sample, almost none did. Newer advisories mention many names in passing, such as <code>File.join</code> or <code>Object.keys</code>, and the tool took those as proof.</p>
+<p>The corrected version, 0.9.0, says 126. Every one of them was checked against the source: 93 are right and 33 are still wrong. Eight of the wrong ones are my favourite: the advisory names a method as the <em>safe</em> one to use, and the tool reports the apps that use it. Version 0.9.2 has since brought that down to 2 wrong out of 97, but those fixes were made on these same 50 apps, so expect a smaller gain on yours.</p>
+<p>Even "right" only means that the app uses the named code. Most flaws also need something more: a value that a user controls, a certain option, another gem. So all 126 were read a second time, for exactly that:</p>
+<ul><li>In 32 of the 93, the app uses the code in the way the flaw needs.</li><li>In 53, it does not. The values are fixed, the app has its own limit, or the option is never used.</li><li>In 8, the code alone can't tell. It depends on the server, or on who may upload files.</li></ul>
+<p>The second reading also corrected the first one, which had counted 98 as right. Checking by reading is not perfect either.</p>
+<p>If you use any tool that promises to tell you what is "reachable", check a sample yourself.</p>
+<h2>What I would do with this</h2>
+<ol><li><strong>Update gems weekly, in small steps.</strong> At this rate a quarterly update is a project.</li><li><strong>Start with what handles requests:</strong> Rack, Puma, Rails, and anything that reads uploaded files.</li><li><strong>Then look for the advisories that name code you call.</strong></li><li><strong>Leave development-only findings for last,</strong> but don't ignore them: your CI has secrets.</li><li><strong>Check your Rails version.</strong> Support for Rails 8.0 ends on 31 January 2027. Of the 76 active apps in the selection, 7 are on 8.0, and 11 are on a version whose support has already ended.</li></ol>
+<h2>How I did it</h2>
+<p>The 50 apps are those with the most stars that are real Rails applications, not gems, templates or tutorials, and that had a commit on their main branch in the last three months. After the first scan I made that last rule stricter, which replaced one app. Only each app's main lockfiles count. The scans ran on my own machine and sent only package names and versions to the public advisory services.</p>
+<p>I worked with an AI assistant, Claude. It ran the scans, checked all 126 findings against the apps' public source, and wrote the first draft of this article. I did not check those findings again myself. The tool itself uses no AI.</p>
+<p>Limits: these are popular open source apps, not a sample of all Rails apps. An open advisory is not a proven hole, and neither is one of the 32: the code was read, nothing was attacked. One of the 50 is a public copy that lags behind the real project; without it the middle app has 32 gem findings instead of 33, and the 77% stays the same.</p>
+<p>I don't name any app that has open findings. All of this is visible in public lockfiles, but a list would only help the wrong people.</p>
+<p>To see where your own app stands (Ruby 3.2 or newer, nothing to install):</p>
+<pre><code>gem exec exposure_audit</code></pre>
+<p>Or look at a <a href="https://vikashagarwal.github.io/exposure_audit/demo/">demo report</a> first.</p>
+</article></main>
+<footer>Found a mistake? <a href="https://github.com/vikashagarwal/exposure_audit/issues">Open an issue</a>.</footer>
+</div>
+<script>
+  (function () {
+    var root = document.documentElement, buttons = document.querySelectorAll(".theme button");
+    function paint() { buttons.forEach(function (b) { b.setAttribute("aria-pressed", b.dataset.t === root.dataset.theme) }) }
+    buttons.forEach(function (b) { b.onclick = function () { root.dataset.theme = b.dataset.t; try { localStorage.setItem("theme", b.dataset.t) } catch (e) {} paint() } });
+    paint();
+
+    var plot = document.querySelector(".plot"), cols = [].slice.call(plot.querySelectorAll(".col")), tip = plot.querySelector(".tip"), at = -1;
+    function show(i) {
+      if (at >= 0) cols[at].classList.remove("on");
+      at = i;
+      if (i < 0) { tip.hidden = true; return }
+      var c = cols[i], n = c.dataset.n;
+      c.classList.add("on");
+      tip.firstChild.textContent = n; tip.lastChild.textContent = c.dataset.m;
+      tip.hidden = false;
+      var half = tip.offsetWidth / 2, x = c.offsetLeft + c.offsetWidth / 2;
+      tip.style.left = Math.max(half - 34, Math.min(plot.clientWidth - half, x)) + "px";
+      tip.style.top = (plot.clientHeight - c.firstChild.offsetHeight - (c.querySelector("b") ? 26 : 8)) + "px";
+    }
+    cols.forEach(function (c, i) { c.addEventListener("pointerenter", function () { show(i) }) });
+    plot.addEventListener("pointerleave", function () { show(-1) });
+    plot.addEventListener("focus", function () { if (at < 0) show(cols.length - 1) });
+    plot.addEventListener("blur", function () { show(-1) });
+    plot.addEventListener("keydown", function (e) {
+      var step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+      if (step) { e.preventDefault(); show(Math.max(0, Math.min(cols.length - 1, at + step))) }
+      if (e.key === "Escape") show(-1);
+    });
+  })();
+</script>
+</body></html>
