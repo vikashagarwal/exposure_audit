@@ -122,8 +122,20 @@ class Release096Test < Minitest::Test
 
   # --- the ruby-advisory-db out of reach --------------------------------------------------------------------------
 
-  def with_database(problem)
-    stub(E::AdvisoryDb, :update, problem) { yield }
+  # bin: where bundler-audit is. It need not be installed to run these tests.
+  def with_database(problem, bin: "/gems/bundle-audit")
+    stub(E::Tools, :gem_bin, bin) { stub(E::AdvisoryDb, :update, problem) { yield } }
+  end
+
+  def test_without_bundler_audit_only_a_gemfile_lock_makes_a_difference
+    with_database(nil, bin: nil) do
+      status, out = run_cli(app("carrierwave"), "--only", "gems,bundler_audit", "--fail-on", "low")
+      assert_equal 2, status, out
+      assert_includes out, "bundler-audit is not installed"
+      status, out = run_cli({ "package.json" => "{}" }, "--only", "gems,bundler_audit", "--fail-on", "low")
+      assert_equal 0, status, out
+      refute_match(/bundler-audit is not installed|Not checked/, out)
+    end
   end
 
   def test_no_ruby_advisories_at_all_does_not_pass_the_check

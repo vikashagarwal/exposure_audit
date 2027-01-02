@@ -195,11 +195,13 @@ module ExposureAudit
     # ------------------------------------------------------------------ bundler-audit
 
     def bundler_audit(source, manifests, config, log: nil)
-      bin = gem_bin("bundler-audit", "bundle-audit") or return [[], "bundler-audit is not installed (it comes with this gem)."]
+      lockfiles = manifests.select { |m| m.kind == :gemfile_lock }
+      bin = gem_bin("bundler-audit", "bundle-audit")
+      return lockfiles.empty? ? [[], nil, "none found"] : [[], "bundler-audit is not installed (it comes with this gem)."] unless bin
+
       findings = []
       errors = []
       failed = []
-      lockfiles = manifests.select { |m| m.kind == :gemfile_lock }
       problem = AdvisoryDb.update(bin, refresh: config["bundler_audit"]["update"], log: log) # the Ruby CVEs are read from it too
       return [[], problem, "none found"] if lockfiles.empty?
       return [[], problem] if problem && !AdvisoryDb.there?(AdvisoryDb.path)
