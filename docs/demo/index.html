@@ -82,14 +82,15 @@
 <header class="top"><div class="wrap">
   <div class="theme" role="group" aria-label="Theme"><button data-theme="light">Light</button><button data-theme="dark">Dark</button></div>
   <h1>Exposure audit — bookshop</h1>
-  <div class="meta">Checked working tree on main (7f7f6c96288, with uncommitted changes) · 02 Jan 2027 08:39 · took 11 s · exposure_audit 0.9.6 · config /srv/bookshop/.exposure_audit.yml</div>
+  <div class="meta">Checked working tree on main (247acbe6037, with uncommitted changes) · 02 Jan 2027 14:12 · took 10 s · exposure_audit 0.10.0 · config /srv/bookshop/.exposure_audit.yml</div>
               <div class="banner red"><a class="banner-link" href="#findings" onclick="return showFiltered('kev')">⚠ 2 findings are on CISA's Known Exploited list →</a> <small>Attackers are using them now: fix these first.</small></div>
           <div class="banner red"><a class="banner-link" href="#gem-updates">⚠ 1 gem update looks risky: rails-bookshop-invoice-pdf →</a> <small>Check before installing.</small></div>
-    </div></header>
+          </div></header>
 <nav><div class="wrap">
   <a href="#summary">Summary</a>
   <a href="#fix-first">Fix first (20)</a>
   <a href="#gem-updates">Gem updates (3) ⚠</a>
+  <a href="#npm-updates">npm updates (2)</a>
   <a href="#coverage">What was checked</a>
   <a href="#runtimes">Runtimes and services</a>
   <a href="#whats-new">What's new</a>
@@ -97,7 +98,7 @@
   <a href="#code">App code (1)</a>
   <a href="#notes">Notes (1)</a>
   <a href="#sources">Sources</a>
-  <a href="#packages">All packages (345)</a>
+  <a href="#packages">All packages (346)</a>
 </div></nav>
 <main>
 <section id="summary">
@@ -110,7 +111,7 @@
   <div class="card"><div class="k">Needs review</div><div class="v" style="color:var(--review)">4</div><div class="s">cannot tell from the code</div></div>
   <div class="card"><div class="k">Installed only, safe</div><div class="v" style="color:var(--low)">17</div><div class="s">dev, test or build tooling only</div></div>
   <div class="card"><div class="k">New since last run</div><div class="v">4</div><div class="s">3 fixed · 12 published in 30 days</div></div>
-  <div class="card"><div class="k">Packages checked</div><div class="v">345</div><div class="s">6 lockfiles and sources</div></div>
+  <div class="card"><div class="k">Packages checked</div><div class="v">346</div><div class="s">6 lockfiles and sources</div></div>
   <div class="card"><div class="k">Code (Brakeman)</div><div class="v">1</div><div class="s">1 advisories</div></div>
   <div class="card"><div class="k">Ignored</div><div class="v">1</div><div class="s">accepted in the config</div></div>
 </div>
@@ -282,6 +283,17 @@
   <td><span class="ok">Nothing risky found</span></td></tr>
 </table></div>
 
+<h2 id="npm-updates">npm updates to review <span class="count">(2)</span></h2>
+<p class="muted">Since HEAD. Packages added or updated in the npm, Yarn, pnpm or Bun lockfile, each compared with the version before by what npm&#39;s registry says about them; no package is downloaded or run. A high risk is not proof of malware: look at the release before installing.</p>
+<div class="scroll-x"><table class="plan"><tr><th>Risk</th><th>Package</th><th>From → to</th><th>Published</th><th>What changed</th></tr>
+  <tr><td><strong style="color:var(--t-low)">LOW</strong></td>
+  <td class="mono"><a href="https://www.npmjs.com/package/core-js/v/3.38.1">core-js</a><div class="muted small">package-lock.json</div></td>
+  <td class="mono">new package → 3.38.1</td>
+  <td class="mono small">2024-08-20</td>
+  <td><div><strong style="color:var(--t-low)">low</strong> runs a script during `npm install` (postinstall: node -e &quot;try{require(&#39;./postinstall&#39;)}catch(e){}&quot;)</div></td></tr>
+</table></div>
+<p class="muted">1 more reviewed, nothing risky found.</p>
+
 <h2 id="coverage">What was checked</h2>
 
 <table class="coverage"><tr><th>Scan</th><th>Status</th><th>Detail</th></tr>
@@ -296,6 +308,7 @@
   <tr><td class="mono">runtimes</td><td class="ok">checked</td><td>2 pinned versions, 1 framework</td></tr>
   <tr><td class="mono">services</td><td class="ok">checked</td><td>2 image versions</td></tr>
   <tr><td class="mono">gem_diff</td><td class="ok">checked</td><td>3 changed gems since HEAD, 1 high risk</td></tr>
+  <tr><td class="mono">npm_diff</td><td class="ok">checked</td><td>2 changed npm packages since HEAD, 0 high risk</td></tr>
   <tr><td class="mono">bundler_audit</td><td class="ok">checked</td><td>62 advisories</td></tr>
   <tr><td class="mono">npm_audit</td><td class="ok">checked</td><td>17 advisories</td></tr>
   <tr><td class="mono">exploits</td><td class="ok">checked</td><td>2 known exploited, 68 EPSS scores</td></tr>
@@ -324,7 +337,7 @@
 
 <h2 id="whats-new">What's new</h2>
 
-  <p>Since the last run (2027-01-02 08:38): <strong>4 new</strong>, <strong>3 fixed</strong>.</p>
+  <p>Since the last run (2027-01-02 14:12): <strong>4 new</strong>, <strong>3 fixed</strong>.</p>
     <table><tr><th></th><th>Advisory</th><th>Severity</th><th>Affects</th><th>Is the app exposed?</th></tr>
       <tr><td><span class="chip new">NEW</span></td><td><a href="https://nvd.nist.gov/vuln/detail/CVE-2021-23337"><strong>CVE-2021-23337</strong></a></td><td><span class='sev' style='background:#C0392B'>HIGH</span> <small>7.2</small></td><td>lodash 4.17.20</td><td><strong style='color:#C0392B'>Really exposed</strong></td></tr>
       <tr><td><span class="chip new">NEW</span></td><td><a href="https://nvd.nist.gov/vuln/detail/CVE-2026-4800"><strong>CVE-2026-4800</strong></a></td><td><span class='sev' style='background:#C0392B'>HIGH</span> <small>8.1</small></td><td>lodash 4.17.20</td><td><strong style='color:#C0392B'>Really exposed</strong></td></tr>
@@ -1842,13 +1855,13 @@
 <table><tr><th>File</th><th>Kind</th><th>Packages</th><th>Not checked (no exact version)</th></tr>
   <tr><td class="mono">.github/workflows/ci.yml</td><td>github_actions</td><td>2</td><td class="mono muted">actions/checkout@v4</td></tr>
   <tr><td class="mono">Gemfile.lock</td><td>gemfile_lock</td><td>92</td><td class="mono muted"></td></tr>
-  <tr><td class="mono">package-lock.json</td><td>npm</td><td>246</td><td class="mono muted"></td></tr>
+  <tr><td class="mono">package-lock.json</td><td>npm</td><td>247</td><td class="mono muted"></td></tr>
   <tr><td class="mono">services/recommend/requirements.txt</td><td>requirements</td><td>2</td><td class="mono muted"></td></tr>
   <tr><td class="mono">(vendored JavaScript files)</td><td>vendored_js</td><td>2</td><td class="mono muted"></td></tr>
   <tr><td class="mono">(CDN script and stylesheet tags)</td><td>cdn</td><td>1</td><td class="mono muted"></td></tr>
 </table>
 
-<h2 id="packages">All packages <span class="count">(345)</span></h2>
+<h2 id="packages">All packages <span class="count">(346)</span></h2>
 <div class="toolbar"><input id="q" placeholder="Filter: name, version, source, vulnerable…" oninput="filterRows(this.value)"></div>
 <table id="pkgs"><tr><th>Package</th><th>Version</th><th>Ecosystem</th><th>Source</th><th>Dependency</th><th>Scope</th><th>Status</th></tr>
   <tr><td><strong>actions/upload-artifact</strong></td><td class="mono">4.6.2</td><td>GitHub Actions</td><td class="mono">.github/workflows/ci.yml</td><td>GitHub Actions workflow</td><td>unknown</td>
@@ -2053,21 +2066,21 @@
   <td><span class='muted'>no known advisories</span></td></tr>
   <tr><td><strong>@jsonjoy.com/codegen</strong></td><td class="mono">17.67.0</td><td>npm</td><td class="mono">package-lock.json</td><td>transitive</td><td>dev/test</td>
   <td><span class='muted'>no known advisories</span></td></tr>
-  <tr><td><strong>@jsonjoy.com/fs-core</strong></td><td class="mono">4.80.1</td><td>npm</td><td class="mono">package-lock.json</td><td>transitive</td><td>dev/test</td>
+  <tr><td><strong>@jsonjoy.com/fs-core</strong></td><td class="mono">4.80.2</td><td>npm</td><td class="mono">package-lock.json</td><td>transitive</td><td>dev/test</td>
   <td><span class='muted'>no known advisories</span></td></tr>
-  <tr><td><strong>@jsonjoy.com/fs-fsa</strong></td><td class="mono">4.80.1</td><td>npm</td><td class="mono">package-lock.json</td><td>transitive</td><td>dev/test</td>
+  <tr><td><strong>@jsonjoy.com/fs-fsa</strong></td><td class="mono">4.80.2</td><td>npm</td><td class="mono">package-lock.json</td><td>transitive</td><td>dev/test</td>
   <td><span class='muted'>no known advisories</span></td></tr>
-  <tr><td><strong>@jsonjoy.com/fs-node</strong></td><td class="mono">4.80.1</td><td>npm</td><td class="mono">package-lock.json</td><td>transitive</td><td>dev/test</td>
+  <tr><td><strong>@jsonjoy.com/fs-node</strong></td><td class="mono">4.80.2</td><td>npm</td><td class="mono">package-lock.json</td><td>transitive</td><td>dev/test</td>
   <td><span class='muted'>no known advisories</span></td></tr>
-  <tr><td><strong>@jsonjoy.com/fs-node-builtins</strong></td><td class="mono">4.80.1</td><td>npm</td><td class="mono">package-lock.json</td><td>transitive</td><td>dev/test</td>
+  <tr><td><strong>@jsonjoy.com/fs-node-builtins</strong></td><td class="mono">4.80.2</td><td>npm</td><td class="mono">package-lock.json</td><td>transitive</td><td>dev/test</td>
   <td><span class='muted'>no known advisories</span></td></tr>
-  <tr><td><strong>@jsonjoy.com/fs-node-to-fsa</strong></td><td class="mono">4.80.1</td><td>npm</td><td class="mono">package-lock.json</td><td>transitive</td><td>dev/test</td>
+  <tr><td><strong>@jsonjoy.com/fs-node-to-fsa</strong></td><td class="mono">4.80.2</td><td>npm</td><td class="mono">package-lock.json</td><td>transitive</td><td>dev/test</td>
   <td><span class='muted'>no known advisories</span></td></tr>
-  <tr><td><strong>@jsonjoy.com/fs-node-utils</strong></td><td class="mono">4.80.1</td><td>npm</td><td class="mono">package-lock.json</td><td>transitive</td><td>dev/test</td>
+  <tr><td><strong>@jsonjoy.com/fs-node-utils</strong></td><td class="mono">4.80.2</td><td>npm</td><td class="mono">package-lock.json</td><td>transitive</td><td>dev/test</td>
   <td><span class='muted'>no known advisories</span></td></tr>
-  <tr><td><strong>@jsonjoy.com/fs-print</strong></td><td class="mono">4.80.1</td><td>npm</td><td class="mono">package-lock.json</td><td>transitive</td><td>dev/test</td>
+  <tr><td><strong>@jsonjoy.com/fs-print</strong></td><td class="mono">4.80.2</td><td>npm</td><td class="mono">package-lock.json</td><td>transitive</td><td>dev/test</td>
   <td><span class='muted'>no known advisories</span></td></tr>
-  <tr><td><strong>@jsonjoy.com/fs-snapshot</strong></td><td class="mono">4.80.1</td><td>npm</td><td class="mono">package-lock.json</td><td>transitive</td><td>dev/test</td>
+  <tr><td><strong>@jsonjoy.com/fs-snapshot</strong></td><td class="mono">4.80.2</td><td>npm</td><td class="mono">package-lock.json</td><td>transitive</td><td>dev/test</td>
   <td><span class='muted'>no known advisories</span></td></tr>
   <tr><td><strong>@jsonjoy.com/json-pack</strong></td><td class="mono">17.67.0</td><td>npm</td><td class="mono">package-lock.json</td><td>transitive</td><td>dev/test</td>
   <td><span class='muted'>no known advisories</span></td></tr>
@@ -2215,6 +2228,8 @@
   <td><span class='muted'>no known advisories</span></td></tr>
   <tr><td><strong>cookie-signature</strong></td><td class="mono">1.0.7</td><td>npm</td><td class="mono">package-lock.json</td><td>transitive</td><td>dev/test</td>
   <td><span class='muted'>no known advisories</span></td></tr>
+  <tr><td><strong>core-js</strong></td><td class="mono">3.38.1</td><td>npm</td><td class="mono">package-lock.json</td><td>direct</td><td>runtime</td>
+  <td><span class='muted'>no known advisories</span></td></tr>
   <tr><td><strong>core-util-is</strong></td><td class="mono">1.0.3</td><td>npm</td><td class="mono">package-lock.json</td><td>transitive</td><td>dev/test</td>
   <td><span class='muted'>no known advisories</span></td></tr>
   <tr><td><strong>debug</strong></td><td class="mono">2.6.9</td><td>npm</td><td class="mono">package-lock.json</td><td>transitive</td><td>dev/test</td>
@@ -2361,7 +2376,7 @@
   <td><span class='muted'>no known advisories</span></td></tr>
   <tr><td><strong>media-typer</strong></td><td class="mono">0.3.0</td><td>npm</td><td class="mono">package-lock.json</td><td>transitive</td><td>dev/test</td>
   <td><span class='muted'>no known advisories</span></td></tr>
-  <tr><td><strong>memfs</strong></td><td class="mono">4.80.1</td><td>npm</td><td class="mono">package-lock.json</td><td>transitive</td><td>dev/test</td>
+  <tr><td><strong>memfs</strong></td><td class="mono">4.80.2</td><td>npm</td><td class="mono">package-lock.json</td><td>transitive</td><td>dev/test</td>
   <td><span class='muted'>no known advisories</span></td></tr>
   <tr><td><strong>merge-descriptors</strong></td><td class="mono">1.0.3</td><td>npm</td><td class="mono">package-lock.json</td><td>transitive</td><td>dev/test</td>
   <td><span class='muted'>no known advisories</span></td></tr>
@@ -2451,7 +2466,7 @@
   <td><span class='muted'>no known advisories</span></td></tr>
   <tr><td><strong>safer-buffer</strong></td><td class="mono">2.1.2</td><td>npm</td><td class="mono">package-lock.json</td><td>transitive</td><td>dev/test</td>
   <td><span class='muted'>no known advisories</span></td></tr>
-  <tr><td><strong>schema-utils</strong></td><td class="mono">4.8.8</td><td>npm</td><td class="mono">package-lock.json</td><td>transitive</td><td>dev/test</td>
+  <tr><td><strong>schema-utils</strong></td><td class="mono">4.8.9</td><td>npm</td><td class="mono">package-lock.json</td><td>transitive</td><td>dev/test</td>
   <td><span class='muted'>no known advisories</span></td></tr>
   <tr><td><strong>select-hose</strong></td><td class="mono">2.0.0</td><td>npm</td><td class="mono">package-lock.json</td><td>transitive</td><td>dev/test</td>
   <td><span class='muted'>no known advisories</span></td></tr>

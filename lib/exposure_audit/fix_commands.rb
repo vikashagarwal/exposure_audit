@@ -126,7 +126,7 @@ module ExposureAudit
     def js_fix(kind, manifest, name, target, place)
       berry = kind == :yarn && manifest.respond_to?(:berry) && manifest.berry
       if place[:direct]
-        [{ yarn: "yarn #{berry ? 'up' : 'upgrade'} #{name}@#{target}", pnpm: "pnpm update #{name}@#{target}",
+        [{ yarn: "yarn #{berry ? 'up' : 'upgrade'} #{name}@#{target}", pnpm: "pnpm update #{'-r ' if manifest.respond_to?(:workspaces) && manifest.workspaces}#{name}@#{target}",
            bun: "bun add #{place[:dev] ? '--dev ' : ''}#{name}@#{target}" }[kind], nil]
       else
         where = { yarn: "\"resolutions\" in package.json", bun: "\"overrides\" in package.json",

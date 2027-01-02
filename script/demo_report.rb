@@ -190,8 +190,8 @@ Dir.chdir(app) do
 end
 scan(app, out) # last week's run, so that the next one can say what is new and what was fixed
 
-# Today's change, not committed yet: two gem updates (one fixes its advisories), an old lodash, and a new gem whose
-# name nobody has registered.
+# Today's change, not committed yet: two gem updates (one fixes its advisories), an old lodash, an npm package that
+# runs a script when it is installed, and a new gem whose name nobody has registered.
 def edit(app, name, from, to)
   file = File.join(app, name)
   text = File.read(file)
@@ -201,7 +201,7 @@ end
 
 edit(app, "Gemfile", '"nokogiri", "1.19.4"', '"nokogiri", "1.19.7"')
 edit(app, "Gemfile", '"puma", "8.1.4"', '"puma", "8.2.0"')
-edit(app, "package.json", '"axios": "1.20.0"', '"axios": "1.20.0", "lodash": "4.17.20"')
+edit(app, "package.json", '"axios": "1.20.0"', '"axios": "1.20.0", "core-js": "3.38.1", "lodash": "4.17.20"')
 edit(app, "app/javascript/application.js", "import axios from \"axios\"\n",
      "import _ from \"lodash\"\nimport axios from \"axios\"\n\nconst row = _.template(\"<li><%- title %></li>\")\n")
 edit(app, "app/javascript/application.js", "(book) => `<li>${book.title}</li>`", "row")

@@ -1,5 +1,5 @@
 name: Exposure Audit
-description: Lists the vulnerabilities a Rails app is really exposed to, says what to fix first, and reviews gem updates in pull requests
+description: Lists the vulnerabilities a Rails app is really exposed to, says what to fix first, and reviews gem and npm updates in pull requests
 author: Vikash Agarwal
 branding:
   icon: shield

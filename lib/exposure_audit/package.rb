@@ -9,7 +9,8 @@ module ExposureAudit
   #   parents    names of the packages that depend on it, in the same lockfile
   #   origin     :lockfile, :vendored_gem or :vendored_js
   #   integrity  the lockfile's checksum, as written there ("sha512-<base64>", "sha256=<hex>"); only the SBOM uses it
-  #   hosts      the gem servers its Gemfile.lock section names (hosts only, no URLs); only GemDiff uses it
+  #   hosts      the gem servers its Gemfile.lock section names, or where an npm lockfile says it was taken from (hosts
+  #              only, no URLs); only GemDiff and NpmDiff use it
   Package = Compat.kw_struct(:name, :version, :ecosystem, :lockfile, :direct, :dev, :parents, :origin, :note,
                              :integrity, :hosts) do
     def key

@@ -7,7 +7,7 @@ module ExposureAudit
   # Runs every enabled scan over one project and returns a Result.
   class Scanner
     Result = Compat.kw_struct(:project, :source_label, :started_at, :finished_at, :config_path, :scans, :manifests,
-                              :packages, :findings, :runtimes, :notes, :history, :gem_changes, :compared, :npm_releases) do
+                              :packages, :findings, :runtimes, :notes, :history, :gem_changes, :npm_changes, :compared, :npm_releases) do
       def open_findings
         findings.reject(&:ignored)
       end
@@ -43,6 +43,7 @@ module ExposureAudit
       manifests = Lockfiles.read_all(@source).reject { |m| @config.excluded?(m.path) }
       manifests.each { |m| notes << "#{m.path}: #{m.error}" if m.error }
       gem_locks = manifests.select { |m| m.kind == :gemfile_lock } # gem_diff reads them even when the gems scan is off
+      npm_locks = manifests.select { |m| NpmDiff::KINDS.include?(m.kind) }
       manifests = manifests.select { |m| wanted_manifest?(m) }
       if @config.scan?(:python) && @config["python"]["resolve"]
         added, note = Tools.python_resolve(@source, manifests, @config, log: @log)
@@ -162,6 +163,7 @@ module ExposureAudit
 
       tool(:brakeman, scans, notes, findings) { Tools.brakeman(@source, @config, log: @log) } if @config.scan?(:brakeman)
       gem_changes = @config.scan?(:gem_diff) ? gem_diff(gem_locks, scans, notes) : []
+      npm_changes = @config.scan?(:npm_diff) ? npm_diff(npm_locks, scans, notes) : []
 
       findings = merge(findings)
       enrich(findings, packages)
@@ -194,7 +196,7 @@ module ExposureAudit
 
       Result.new(project: @source.root, source_label: @source.label, started_at: started, finished_at: Time.now,
                  config_path: @config.path, scans: scans, manifests: manifests, packages: packages, findings: findings,
-                 runtimes: runtimes, notes: notes, history: history, gem_changes: gem_changes)
+                 runtimes: runtimes, notes: notes, history: history, gem_changes: gem_changes, npm_changes: npm_changes)
     end
 
     # Gems added or updated since the base ref, each reviewed for risky changes (GemDiff).
@@ -203,7 +205,7 @@ module ExposureAudit
         scans["gem_diff"] = "none found (no Gemfile.lock)"
         return []
       end
-      base = @config.dig_s("gem_diff", "base") || (@source.ref.nil? && @source.git? ? "HEAD" : nil)
+      base = update_base
       unless base
         scans["gem_diff"] = "nothing to compare (set --base to review gem updates on #{@source.ref || 'this folder'})"
         return []
@@ -240,7 +242,59 @@ module ExposureAudit
       []
     end
 
+    # npm packages added or updated since the base ref, each reviewed for what hijacked releases have in common (NpmDiff).
+    def npm_diff(npm_locks, scans, notes)
+      if npm_locks.empty?
+        scans["npm_diff"] = "none found (no npm, Yarn, pnpm or Bun lockfile)"
+        return []
+      end
+      base = update_base
+      unless base
+        scans["npm_diff"] = "nothing to compare (set --base to review npm updates on #{@source.ref || 'this folder'})"
+        return []
+      end
+      opts = @config["npm_diff"]
+      changes, known = NpmDiff.changes(@source, npm_locks, base)
+      changes, elsewhere = NpmDiff.from_npm(changes, Array(opts["mirrors"]))
+      skipped = ""
+      if elsewhere.any?
+        skipped = ", #{elsewhere.size} from elsewhere not reviewed"
+        notes << "npm_diff: not reviewed, as #{elsewhere.flat_map(&:hosts).uniq.sort.first(3).join(', ')} is not npm's registry: #{name_some(elsewhere)}. If it mirrors npm, add it to npm_diff.mirrors."
+      end
+      if changes.empty?
+        scans["npm_diff"] = "0 changed npm packages since #{base}#{skipped}"
+        return []
+      end
+      max = opts["max_packages"].to_i
+      if max.positive? && changes.size > max
+        changes = changes.partition { |c| c.from.nil? }.flatten(1)
+        notes << "npm_diff: #{changes.size} npm packages changed since #{base}; only the first #{max} were reviewed (npm_diff.max_packages)."
+        changes = changes.first(max)
+      end
+      @log.call("npm updates: reviewing #{changes.size} changed packages since #{base}")
+      changes = NpmDiff.review(changes, log: @log, known: known, allow: Array(opts["allow"]))
+      lost, odd = changes.select(&:error).partition(&:failed)
+      notes << "npm_diff: #{lost.size} of #{changes.size} changed packages could not be reviewed: #{lost.first.error}" if lost.any?
+      notes << "npm_diff: not reviewed, as npm's registry knows no such package or version: #{name_some(odd)}." if odd.any?
+      scans["npm_diff"] = "#{changes.size} changed npm packages since #{base}, #{changes.count { |c| c.risk == 'high' }} high risk#{skipped}" \
+                          "#{", but the lookup failed for #{lost.size}" if lost.any?}"
+      changes
+    rescue Error => e
+      notes << "npm_diff: #{e.message}"
+      scans["npm_diff"] = "failed"
+      []
+    end
+
+    # What updates are compared with: --base, or the last commit when the working tree is scanned.
+    def update_base
+      @config.dig_s("gem_diff", "base") || (@source.ref.nil? && @source.git? ? "HEAD" : nil)
+    end
+
     private
+      def name_some(changes)
+        "#{changes.map { |c| "#{c.name} #{c.to}" }.first(5).join(', ')}#{", and #{changes.size - 5} more" if changes.size > 5}"
+      end
+
       def lookup_failed(names)
         names.empty? ? "" : ", but the CVE lookup failed for #{names.uniq.join(', ')}"
       end

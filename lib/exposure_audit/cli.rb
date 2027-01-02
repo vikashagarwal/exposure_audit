@@ -217,16 +217,8 @@ module ExposureAudit
           aff = f.affects.map { |a| "#{a[:package]} #{a[:version]}" }.uniq.first(2).join(", ")
           @out.puts "    #{f.primary_id.ljust(20)} #{f.severity.ljust(9)} #{aff}#{f.malicious? ? '  MALICIOUS' : ''}#{f.kev ? '  KNOWN EXPLOITED' : ''}#{f.is_new ? '  NEW' : ''}#{f.in_base == false ? "  NOT IN #{result.compared[:base]}" : ''}"
         end
-        changes = Array(result.gem_changes)
-        unless changes.empty?
-          risky = changes.select { |g| %w[high medium].include?(g.risk) }
-          @out.puts "  Gem updates: #{changes.size} reviewed · high risk #{changes.count { |g| g.risk == 'high' }} · medium #{changes.count { |g| g.risk == 'medium' }}"
-          risky.first(5).each do |g|
-            @out.puts "    #{g.risk.upcase.ljust(7)} #{g.name} #{g.from || (g.pending ? '(in the Gemfile)' : '(new)')}#{g.to ? " -> #{g.to}" : ''}: #{g.signals.first[:text]}"
-          end
-          hint = GemNames.hint(changes)
-          @out.puts "    #{hint}" if hint
-        end
+        update_lines("Gem updates", Array(result.gem_changes), GemNames)
+        update_lines("npm updates", Array(result.npm_changes), NpmDiff)
         if config
           line = unrated_line(result, config)
           @out.puts "  #{line}" if line
@@ -247,6 +239,19 @@ module ExposureAudit
         @out.puts "  Report: #{files.first}" unless files.empty?
       end
 
+      # The gem or npm updates that were reviewed: how many, and the risky ones.
+      def update_lines(title, changes, hints)
+        return if changes.empty?
+
+        @out.puts "  #{title}: #{changes.size} reviewed · high risk #{changes.count { |g| g.risk == 'high' }} · medium #{changes.count { |g| g.risk == 'medium' }}"
+        changes.select { |g| %w[high medium].include?(g.risk) }.first(5).each do |g|
+          from = g.from || (g.respond_to?(:pending) && g.pending ? "(in the Gemfile)" : "(new)")
+          @out.puts "    #{g.risk.upcase.ljust(7)} #{g.name} #{from}#{g.to ? " -> #{g.to}" : ''}: #{g.signals.first[:text]}"
+        end
+        hint = hints.hint(changes)
+        @out.puts "    #{hint}" if hint
+      end
+
       # Nothing found by a scan that did not run must not pass a check.
       def blind_status(result, config)
         return 0 if config.fail_on == "none"
@@ -260,10 +265,12 @@ module ExposureAudit
       end
 
       def exit_status(result, config)
-        risk = config["gem_diff"]["fail_on"].to_s
-        if risk != "none"
+        { "gem_diff" => result.gem_changes, "npm_diff" => result.npm_changes }.each do |scan, changes|
+          risk = config[scan]["fail_on"].to_s
+          next if risk == "none"
+
           limit = GemDiff::RISK_ORDER.fetch(risk, 0)
-          return 1 if Array(result.gem_changes).any? { |g| GemDiff::RISK_ORDER.fetch(g.risk, 3) <= limit }
+          return 1 if Array(changes).any? { |g| GemDiff::RISK_ORDER.fetch(g.risk, 3) <= limit }
         end
         found = failing(result, config)
         return found.empty? ? 0 : 1 unless config["fail_on_new_only"]

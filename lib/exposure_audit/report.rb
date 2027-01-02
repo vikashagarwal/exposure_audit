@@ -111,6 +111,30 @@ module ExposureAudit
     def gem_changes
       Array(@r.gem_changes)
     end
+
+    def npm_changes
+      Array(@r.npm_changes)
+    end
+
+    # An npm update brings hundreds of packages at once, so the pages list only those with something to say.
+    def npm_rows
+      npm_changes.select { |c| c.error || Array(c.signals).any? }
+    end
+
+    def npm_quiet
+      n = npm_changes.size - npm_rows.size
+      n.zero? ? nil : "#{n}#{npm_rows.empty? ? '' : ' more'} reviewed, nothing risky found."
+    end
+
+    NPM_INTRO = "Packages added or updated in the npm, Yarn, pnpm or Bun lockfile, each compared with the version before by what npm's registry " \
+                "says about them; no package is downloaded or run. A high risk is not proof of malware: look at the release before installing."
+
+    # Gem and npm updates a person should look at: [[title, column, changes], ...].
+    def risky_updates
+      [["Gem updates", "Gem", gem_changes], ["npm updates", "Package", npm_changes]].map do |title, column, changes|
+        [title, column, changes.select { |g| %w[high medium].include?(g.risk) }]
+      end.reject { |_, _, changes| changes.empty? }
+    end
     COVERAGE_LABEL = { ran: "checked", none: "nothing to check", off: "turned off", failed: "DID NOT RUN" }.freeze
 
     def plan_json
@@ -145,7 +169,8 @@ module ExposureAudit
       {
         tool: "exposure_audit #{VERSION}", project: @r.project, source: @r.source_label,
         started_at: @r.started_at.iso8601, finished_at: @r.finished_at.iso8601, config: @r.config_path,
-        scans: @r.scans, coverage: coverage, counts: @counts, fix_first: plan_json, gem_updates: gem_changes.map(&:to_h), runtimes: @r.runtimes, notes: @r.notes,
+        scans: @r.scans, coverage: coverage, counts: @counts, fix_first: plan_json, gem_updates: gem_changes.map(&:to_h),
+        npm_updates: npm_changes.map(&:to_h), runtimes: @r.runtimes, notes: @r.notes,
         manifests: @r.manifests.map(&:to_h),
         compared_with_base: @r.compared,
         whats_new: whats_new_h,
@@ -207,15 +232,19 @@ module ExposureAudit
       unless gem_changes.empty?
         md << "## Gem updates to review\n\nGems added or updated in the lockfile (or just added to the Gemfile), compared with the version before; a new gem's name, age and downloads are checked too. The .gem files are read as data, nothing is run. A high risk is not proof of malware: read the diff before installing.\n\n"
         md << "| Risk | Gem | From | To | Published | What changed |\n|---|---|---|---|---|---|\n"
-        gem_changes.each do |g|
-          what = g.signals.map { |x| "#{x[:level]}: #{x[:text]}#{x[:where].empty? ? '' : " (#{x[:where].join(', ')})"}" }
-          what << "could not be reviewed: #{g.error}" if g.error
-          what = what.empty? ? "nothing risky found" : what.join("<br>")
-          md << "| #{g.risk == 'high' ? '**HIGH**' : g.risk} | #{md_cell(g.name)} | #{g.from_text} | #{g.to || '—'} | #{g.published || '—'} | #{md_cell(what)} |\n"
-        end
+        gem_changes.each { |g| md << update_row(g) }
         md << "\n"
         name_hint = GemNames.hint(gem_changes)
         md << "#{name_hint}\n\n" if name_hint
+      end
+      unless npm_changes.empty?
+        md << "## npm updates to review\n\n#{NPM_INTRO}\n\n"
+        unless npm_rows.empty?
+          md << "| Risk | Package | From | To | Published | What changed |\n|---|---|---|---|---|---|\n"
+          npm_rows.each { |c| md << update_row(c) }
+          md << "\n"
+        end
+        md << [npm_quiet, NpmDiff.hint(npm_changes)].compact.map { |t| "#{t}\n\n" }.join
       end
       unless plan.empty?
         md << "## Fix first\n\nOne row per vulnerable package, in the order to fix them. Severity, exploit activity and exposure are separate signals. Packages that are only installed for development, test or build are left out.\n\n"
@@ -279,6 +308,13 @@ module ExposureAudit
       md
     end
 
+    def update_row(g)
+      what = g.signals.map { |x| "#{x[:level]}: #{x[:text]}#{x[:where].empty? ? '' : " (#{x[:where].join(', ')})"}" }
+      what << "could not be reviewed: #{g.error}" if g.error
+      what = what.empty? ? "nothing risky found" : what.join("<br>")
+      "| #{g.risk == 'high' ? '**HIGH**' : g.risk} | #{md_cell(g.name)} | #{g.from_text} | #{g.to || '—'} | #{g.published || '—'} | #{md_cell(what)} |\n"
+    end
+
     SUMMARY_ROWS = 10
 
     # One short page for a CI job summary or a pull request comment: the counts, what is new, what to fix first.
@@ -305,9 +341,8 @@ module ExposureAudit
         md << "\n#{fresh.size - SUMMARY_ROWS} more in the report.\n" if fresh.size > SUMMARY_ROWS
         md << "\n"
       end
-      risky = gem_changes.select { |g| %w[high medium].include?(g.risk) }
-      unless risky.empty?
-        md << "### Gem updates to check before installing\n\n| Risk | Gem | Why |\n|---|---|---|\n"
+      risky_updates.each do |title, column, risky|
+        md << "### #{title} to check before installing\n\n| Risk | #{column} | Why |\n|---|---|---|\n"
         risky.first(SUMMARY_ROWS).each do |g|
           md << "| #{g.risk == 'high' ? '**HIGH**' : g.risk} | #{md_cell([g.name, g.from, g.from && g.to ? '→' : nil, g.to].compact.join(' '))} | #{md_cell(g.signals.first(2).map { |x| x[:text] }.join('; '))} |\n"
         end
@@ -333,8 +368,7 @@ module ExposureAudit
     # What a pull request adds, for a comment on it: shorter than the summary, and it pings nobody.
     def comment_markdown
       fresh = @r.findings.select { |f| !f.ignored && f.in_base == false }
-      risky = gem_changes.select { |g| %w[high medium].include?(g.risk) }
-      md = +"### Exposure audit: #{comment_title(fresh, risky)}\n\n"
+      md = +"### Exposure audit: #{comment_title(fresh)}\n\n"
       unless fresh.empty?
         # One row per package (an old version brings dozens at once), or per place in the code; they are sorted, worst first.
         rows = fresh.group_by { |f| f.kind == :code ? f.id : f.affects.first.values_at(:package, :version) }.values
@@ -351,8 +385,8 @@ module ExposureAudit
         md << "\n#{rows.size - COMMENT_ROWS} more in the full results.\n" if rows.size > COMMENT_ROWS
         md << "\n"
       end
-      unless risky.empty?
-        md << "**Gem updates to check before installing**\n\n| Risk | Gem | Why |\n|---|---|---|\n"
+      risky_updates.each do |title, column, risky|
+        md << "**#{title} to check before installing**\n\n| Risk | #{column} | Why |\n|---|---|---|\n"
         risky.first(COMMENT_ROWS).each do |g|
           md << "| #{g.risk == 'high' ? '**HIGH**' : g.risk} | #{code([g.name, g.from, g.from && g.to ? '→' : nil, g.to].compact.join(' '))} | #{quiet(g.signals.first(2).map { |x| x[:text] }.join('; '))} |\n"
         end
@@ -399,12 +433,12 @@ module ExposureAudit
         path
       end
 
-      def comment_title(fresh, risky)
-        return "#{@counts[:by_exposure]['Yes']} really exposed, #{@counts[:total]} open findings" unless @r.compared || risky.any?
+      def comment_title(fresh)
+        return "#{@counts[:by_exposure]['Yes']} really exposed, #{@counts[:total]} open findings" unless @r.compared || risky_updates.any?
 
         parts = []
         parts << "#{fresh.size} new finding#{fresh.size == 1 ? '' : 's'}" if fresh.any?
-        parts << "#{risky.size} gem update#{risky.size == 1 ? '' : 's'} to check" if risky.any?
+        risky_updates.each { |title, _, risky| parts << "#{risky.size} #{title.sub(/s\z/, '').sub('Gem', 'gem')}#{risky.size == 1 ? '' : 's'} to check" }
         parts.empty? ? "nothing new in this change" : parts.join(", ")
       end
 
@@ -607,9 +641,10 @@ module ExposureAudit
         <% elsif added.empty? -%>
           <div class="banner green">✓ <%= c[:total].zero? ? "No open findings" : "Nothing exposed was found" %><%= gaps.empty? ? "" : " in what was checked" %>.<% unless c[:total].zero? %> <small><%= c[:total] %> open finding<%= c[:total] == 1 ? "" : "s" %> left: <%= [["Needs review", "to review"], ["Unlikely", "only installed"]].select { |k, _| c[:by_exposure][k].positive? }.map { |k, t| "#{c[:by_exposure][k]} #{t}" }.join(", ") %>.</small><% end %></div>
         <% end -%>
-        <% risky = gem_changes.select { |g| g.risk == "high" } -%>
+        <% [["gem", gem_changes], ["npm", npm_changes]].each do |kind, list| risky = list.select { |g| g.risk == "high" } -%>
         <% unless risky.empty? -%>
-          <div class="banner red"><a class="banner-link" href="#gem-updates">⚠ <%= risky.size %> gem update<%= risky.size == 1 ? " looks" : "s look" %> risky: <%= h risky.first(3).map { |g| [g.name, g.to].compact.join(" ") }.join(", ") %> →</a> <small>Check before installing.</small></div>
+          <div class="banner red"><a class="banner-link" href="#<%= kind %>-updates">⚠ <%= risky.size %> <%= kind %> update<%= risky.size == 1 ? " looks" : "s look" %> risky: <%= h risky.first(3).map { |g| [g.name, g.to].compact.join(" ") }.join(", ") %> →</a> <small>Check before installing.</small></div>
+        <% end -%>
         <% end -%>
         <% unless gaps.empty? -%>
           <div class="banner amber">⚠ <%= gaps.size %> scan<%= gaps.size == 1 ? "" : "s" %> did not run: <%= h gaps.map { |g| g[:scan] }.join(", ") %>. <small>No findings from <%= gaps.size == 1 ? "it" : "them" %> does not mean nothing is there. <a href="#coverage" style="color:inherit">What was checked</a></small></div>
@@ -619,6 +654,7 @@ module ExposureAudit
         <a href="#summary">Summary</a>
         <% unless plan.empty? %><a href="#fix-first">Fix first (<%= plan.size %>)</a><% end %>
         <% unless gem_changes.empty? %><a href="#gem-updates">Gem updates (<%= gem_changes.size %>)<%= gem_changes.any? { |g| g.risk == "high" } ? " ⚠" : "" %></a><% end %>
+        <% unless npm_changes.empty? %><a href="#npm-updates">npm updates (<%= npm_changes.size %>)<%= npm_changes.any? { |g| g.risk == "high" } ? " ⚠" : "" %></a><% end %>
         <a href="#coverage">What was checked<%= gaps.empty? ? "" : " ⚠" %></a>
         <% unless @r.runtimes.empty? %><a href="#runtimes">Runtimes and services</a><% end %>
         <a href="#whats-new">What's new</a>
@@ -676,6 +712,23 @@ module ExposureAudit
         <td><% if g.error %><div class="bad">Could not be reviewed: <%= h g.error %></div><% end %><% if g.signals.empty? %><% unless g.error %><span class="ok">Nothing risky found</span><% end %><% else %><% g.signals.each do |x| %><div><strong style="color:<%= RISK_COLOR[x[:level]] %>"><%= h x[:level] %></strong> <%= h x[:text] %><% unless x[:where].empty? %><div class="mono small muted"><%= x[:where].map { |w| h w }.join("<br>") %></div><% end %></div><% end %><% end %></td></tr>
       <% end -%>
       </table></div>
+      <% end -%>
+
+      <% unless npm_changes.empty? -%>
+      <h2 id="npm-updates">npm updates to review <span class="count">(<%= npm_changes.size %>)</span></h2>
+      <p class="muted">Since <%= h(@config.dig_s("gem_diff", "base") || "HEAD") %>. <%= h NPM_INTRO %><% if (npm_hint = NpmDiff.hint(npm_changes)) %> <%= h npm_hint %><% end %></p>
+      <% unless npm_rows.empty? -%>
+      <div class="scroll-x"><table class="plan"><tr><th>Risk</th><th>Package</th><th>From → to</th><th>Published</th><th>What changed</th></tr>
+      <% npm_rows.each do |g| -%>
+        <tr><td><strong style="color:<%= RISK_COLOR.fetch(g.risk.to_s, 'var(--review)') %>"><%= h g.risk.to_s.upcase %></strong></td>
+        <td class="mono"><a href="https://www.npmjs.com/package/<%= h g.name %>/v/<%= h g.to %>"><%= h g.name %></a><div class="muted small"><%= h g.lockfile %></div></td>
+        <td class="mono"><%= h g.from_text %> → <%= h g.to %></td>
+        <td class="mono small"><%= h(g.published || "—") %></td>
+        <td><% if g.error %><div class="bad">Could not be reviewed: <%= h g.error %></div><% end %><% g.signals.each do |x| %><div><strong style="color:<%= RISK_COLOR[x[:level]] %>"><%= h x[:level] %></strong> <%= h x[:text] %></div><% end %></td></tr>
+      <% end -%>
+      </table></div>
+      <% end -%>
+      <% if npm_quiet %><p class="muted"><%= h npm_quiet %></p><% end %>
       <% end -%>
 
       <h2 id="coverage">What was checked</h2>

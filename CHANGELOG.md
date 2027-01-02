@@ -1,11 +1,30 @@
 # Changelog
 
-## Unreleased
+## 0.10.0 (2027-01-02)
+
+Why 0.10.0: a new scan, and it can fail a run. **npm updates are now reviewed before you install them**, as gem updates already were. And the npm packages of some projects that use pnpm were not checked at all.
+
+Added:
+
+- **A review of npm updates (`npm_diff`).** For every package that a change to `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml` or `bun.lock` adds or updates, it compares what npm publishes about the old and the new version. High risk: a version that is no longer on npm, a script that now runs during `npm install`, a dependency from outside npm, or one that somebody else first published in the last 30 days. Medium: a missing signature when the version before had one, among others. No package is downloaded or run. [All rules](README.md#reviewing-npm-updates-before-you-install-them).
+- It is in every report (`npm_updates` in `report.json`), the job summary, and the comment on a pull or merge request.
+- Settings: `npm_diff.fail_on` (default `high`), `allow`, `max_packages` and `mirrors`. Turn it off with `scans.npm_diff: false`.
 
 Fixed:
 
+- **pnpm: packages were not checked when `pnpm-lock.yaml` has two parts.** Newer pnpm versions write a first part about pnpm itself, and only that one was read. The report showed a handful of packages and no findings for the rest, without a warning. On three public Rails apps with such a file, the npm findings went from 0 to 45, 26 and 8.
+- **pnpm 9 and newer: packages that only development dependencies pull in are "Installed only, safe" now.** These versions no longer mark such packages in the lockfile, so they were shown as "Probably exposed". The gem now reads from the lockfile which package needs which, for every project of a workspace. Findings, Fix first and the SBOM's dependency graph also say what pulls a package in, and in a workspace the command is `pnpm update -r`.
+- **Yarn: a package installed under another name was looked up by that name.** `"string-width-cjs@npm:string-width@^4.2.0"` was checked as `string-width-cjs`, which is a different package on npm. Now the real one is checked.
 - **Two scans at the same time could disturb each other.** They share one download cache (`~/.cache/exposure_audit`), and one could read a file that the other was still writing. Depending on the file, a scan then counted as not run, which with `fail_on` means exit status 2, or the report said "The npm registry did not answer". A scan stopped while writing could leave such a file behind for up to a day, and a broken `.gem` file for good. Files now appear in the cache only when they are complete, and one that cannot be read is downloaded again.
 - **A cache that cannot be written no longer stops a scan**, for example with a full disk. The answer is used and not kept.
+
+Run time: nothing more when no npm lockfile changed. Otherwise 1 to 4 seconds for up to 40 changed packages, and about half a minute for 300, the limit.
+
+A CI job can fail where it passed before: on a high-risk npm update (to only report, set `npm_diff.fail_on: none`) and, with `fail-on`, on packages from a two-part `pnpm-lock.yaml` that were not checked until now, or with status 2 when npm's registry does not answer.
+
+New requests: the names and versions of the changed npm packages, and the names of the dependencies they add, go to `registry.npmjs.org`. Turn the review off with `scans.npm_diff: false`.
+
+Upgrade: `gem update exposure_audit`. In a Gemfile, `"~> 0.9.0"` stays on 0.9: change it to `"~> 0.10.0"`, then `bundle update exposure_audit`. GitHub Action: `vikashagarwal/exposure_audit@v0.10.0`.
 
 ## 0.9.6 (2027-01-02)
 

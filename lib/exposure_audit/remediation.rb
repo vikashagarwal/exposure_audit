@@ -114,7 +114,7 @@ module ExposureAudit
 
     # Of those, the ones that make a run with fail_on worthless: it would pass because nothing was looked up.
     def blind_spots(result, config)
-      gaps(result, config).map { |g| g[:scan] }.reject { |s| EXTRA.include?(s) || (s == "gem_diff" && config["gem_diff"]["fail_on"].to_s == "none") }
+      gaps(result, config).map { |g| g[:scan] }.reject { |s| EXTRA.include?(s) || (%w[gem_diff npm_diff].include?(s) && config[s]["fail_on"].to_s == "none") }
     end
 
     # "End of life: PostgreSQL 13 (2025-11-13) · ends soon: Rails 8.0 (2027-01-31)", nil when neither applies.

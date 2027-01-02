@@ -58,7 +58,7 @@ module ExposureAudit
         return unless File.file?(file)
 
         data = JSON.parse(File.read(File.join(report_dir, "report.json"), encoding: "UTF-8"))
-        adds = (data["compared_with_base"] || {})["new"].to_i.positive? || data["gem_updates"].any? { |g| %w[high medium].include?(g["risk"]) }
+        adds = (data["compared_with_base"] || {})["new"].to_i.positive? || %w[gem_updates npm_updates].any? { |k| Array(data[k]).any? { |g| %w[high medium].include?(g["risk"]) } }
         text = File.read(file, encoding: "UTF-8")
         text += "\n[Full results](#{@env['CI_JOB_URL']})\n" unless @env["CI_JOB_URL"].to_s.empty?
         api = GitlabApi.new(@token, @env["CI_MERGE_REQUEST_PROJECT_ID"], @env["CI_API_V4_URL"], ca_file: @env["CI_SERVER_TLS_CA_FILE"])

@@ -77,7 +77,7 @@ module ExposureAudit
         return unless File.file?(file)
 
         data = JSON.parse(File.read(File.join(report, "report.json"), encoding: "UTF-8"))
-        adds = (data["compared_with_base"] || {})["new"].to_i.positive? || data["gem_updates"].any? { |g| %w[high medium].include?(g["risk"]) }
+        adds = (data["compared_with_base"] || {})["new"].to_i.positive? || %w[gem_updates npm_updates].any? { |k| Array(data[k]).any? { |g| %w[high medium].include?(g["risk"]) } }
         text = File.read(file, encoding: "UTF-8")
         text += "\n[Full results](#{@env['GITHUB_SERVER_URL']}/#{@env['GITHUB_REPOSITORY']}/actions/runs/#{@env['GITHUB_RUN_ID']})\n" if @env["GITHUB_RUN_ID"]
         done = github.comment(pull_request["number"].to_i, "<!-- exposure_audit #{folder.delete('<>')} -->", text, create: adds)

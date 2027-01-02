@@ -10,8 +10,8 @@ module ExposureAudit
     FILE_NAME = ".exposure_audit.yml"
 
     SCANS = %w[gems npm python vendored_gems vendored_js bundled_js assets github_actions runtimes services gem_diff
-               bundler_audit npm_audit exploits exposure brakeman].freeze
-    GEM_DIFF_RISKS = %w[none low medium high].freeze
+               npm_diff bundler_audit npm_audit exploits exposure brakeman].freeze
+    UPDATE_RISKS = %w[none low medium high].freeze
     FORMATS = %w[html md json sarif cyclonedx vex summary comment badge].freeze
     SEVERITIES = %w[none low moderate high critical].freeze
 
@@ -39,6 +39,8 @@ module ExposureAudit
         gem_diff: true        # gems added or updated in Gemfile.lock since gem_diff.base: downloads the old and new
                               # .gem from rubygems.org (read as data, never run) and flags risky changes,
                               # and new gems whose name is unknown there or almost a well-known gem's
+        npm_diff: true        # the same for packages added or updated in package-lock.json, yarn.lock, pnpm-lock.yaml and
+                              # bun.lock: asks npm's registry about the old and new version; nothing is downloaded
         bundler_audit: true   # `bundle-audit check --update` on every Gemfile.lock (bundled with this gem)
         npm_audit: true       # `npm audit --package-lock-only` on every package-lock.json (needs npm on PATH),
                               # and asks npm's registry whether a version that Fix first suggests is deprecated
@@ -48,8 +50,8 @@ module ExposureAudit
         brakeman: true        # Brakeman static analysis of the app's own code (bundled with this gem)
 
       gem_diff:
-        base:                 # git ref to compare Gemfile.lock with (--base); empty = HEAD when the working tree
-                              # is scanned, nothing when --ref is
+        base:                 # git ref to compare Gemfile.lock with (--base), for npm_diff too; empty = HEAD when
+                              # the working tree is scanned, nothing when --ref is
         fail_on: high         # exit 1 when a gem update is this risky: none | low | medium | high
         max_gems: 50          # review at most this many changed gems per run
         min_downloads: 1000   # a newly added gem with fewer downloads than this is flagged (0 = never)
@@ -60,6 +62,14 @@ module ExposureAudit
                               # a signature from its public build (rubygems.org)
         mirrors: []           # hosts of your own mirrors of rubygems.org (gems.example.com): gems locked to them
                               # are reviewed like rubygems.org ones. Gems from any other server are not reviewed
+
+      npm_diff:
+        fail_on: high         # exit 1 when an npm update is this risky: none | low | medium | high
+        max_packages: 300     # review at most this many changed packages per run
+        allow: []             # what you have checked: "name 1.2.3" for one version of a package, "name" for a package
+                              # that is new to the project
+        mirrors: []           # hosts of your own mirrors of npm's registry (npm.example.com): packages locked to them
+                              # are reviewed like the others. Packages from git or another registry are not reviewed
 
       bundler_audit:
         update: true          # refresh the ruby-advisory-db before checking (`--update`)
@@ -128,6 +138,7 @@ module ExposureAudit
       "bundler_audit" => { "update" => true, "ignore" => [] },
       "gem_diff" => { "base" => nil, "fail_on" => "high", "max_gems" => 50, "min_downloads" => 1000,
                       "allow" => [], "release_source" => true, "mirrors" => [] },
+      "npm_diff" => { "fail_on" => "high", "max_packages" => 300, "allow" => [], "mirrors" => [] },
       "npm_audit" => { "omit_dev" => false, "timeout_minutes" => 5 },
       "brakeman" => { "timeout_minutes" => 60, "json_file" => nil, "extra_args" => [] },
       "runtimes" => { "ruby" => nil, "node" => nil, "python" => nil },
@@ -216,8 +227,8 @@ module ExposureAudit
         unknown = @data["scans"].keys - SCANS
         raise Error, "unknown scan(s) in config: #{unknown.join(', ')} (known: #{SCANS.join(', ')})" if unknown.any?
         raise Error, "fail_on must be one of #{SEVERITIES.join(', ')}" unless SEVERITIES.include?(fail_on)
-        unless GEM_DIFF_RISKS.include?(@data["gem_diff"]["fail_on"].to_s)
-          raise Error, "gem_diff.fail_on must be one of #{GEM_DIFF_RISKS.join(', ')}"
+        %w[gem_diff npm_diff].each do |s|
+          raise Error, "#{s}.fail_on must be one of #{UPDATE_RISKS.join(', ')}" unless UPDATE_RISKS.include?(@data[s]["fail_on"].to_s)
         end
 
         bad = Array(@data.dig("report", "formats")).map(&:to_s) - FORMATS

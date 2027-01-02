@@ -19,7 +19,8 @@ vulnerable part** or only has the package installed, and flags what attackers ar
 KEV, EPSS) and **malicious packages**. Before you install a gem update, it **reviews what the new version
 changed** (a native extension, a RubyGems plugin, decode-and-eval code, credential or AI-agent file access) and
 **whether it was released like the versions before it** (a stolen rubygems.org key can push a gem, but not a tag to the
-project's repository), and flags **new gems whose name does not exist or looks like a well-known gem's**. It writes a report that says what to
+project's repository), and flags **new gems whose name does not exist or looks like a well-known gem's**. npm packages that a
+lockfile change brings in are **[reviewed too](#reviewing-npm-updates-before-you-install-them)**. It writes a report that says what to
 fix first, which you can read, share or feed to CI, plus a CycloneDX SBOM and VEX for other security tools.
 
 **[See a live demo report](https://vikashagarwal.github.io/exposure_audit/demo/)**: a made-up Rails shop with old
@@ -30,8 +31,8 @@ Why it exists: [AI is making vulnerabilities arrive faster](https://www.linkedin
 
 ```
 $ exposure_audit
-exposure_audit 0.9.6 — /srv/shop (working tree on main (4f2c9a1d0be), with uncommitted changes)
-  1842 packages in 7 sources; scans: vendored_js, bundled_js, assets, osv, bundler_audit, npm_audit, runtimes, services, brakeman, gem_diff, exploits, exposure
+exposure_audit 0.10.0 — /srv/shop (working tree on main (4f2c9a1d0be), with uncommitted changes)
+  1842 packages in 7 sources; scans: vendored_js, bundled_js, assets, osv, bundler_audit, npm_audit, runtimes, services, brakeman, gem_diff, npm_diff, exploits, exposure
   Open findings: 11 (critical 0, high 0, moderate 10, low 1)
   Really exposed: 3 · Probably exposed: 4 · Needs review: 2 · Installed only, safe: 2
   Malicious packages: 0 · Known exploited (CISA KEV): 1
@@ -51,8 +52,8 @@ exposure_audit 0.9.6 — /srv/shop (working tree on main (4f2c9a1d0be), with unc
 ```
 
 - [Quick start](#quick-start)
-- [New in 0.9](#new-in-09)
-- [Reviewing gem updates before you install them](#reviewing-gem-updates-before-you-install-them)
+- [New in 0.10](#new-in-010)
+- [Reviewing gem updates before you install them](#reviewing-gem-updates-before-you-install-them), and [npm updates](#reviewing-npm-updates-before-you-install-them)
 - [What it checks](#what-it-checks)
 - [What it does not check](#what-it-does-not-check)
 - [Install](#install) and [compatibility](#compatibility)
@@ -86,7 +87,7 @@ exposure_audit 0.9.6 — /srv/shop (working tree on main (4f2c9a1d0be), with unc
 
 3. **Read the result** in `exposure-audit-report/index.html`:
    - The **banner** at the top says what matters most: what a change adds, a malicious package, a known-exploited advisory,
-     a risky gem update, or a scan that did not run. Click it to jump to those findings.
+     a risky gem or npm update, or a scan that did not run. Click it to jump to those findings.
    - **Fix first** lists one action per vulnerable package, in order: what to upgrade to, and why it is that high.
    - **What was checked** shows every scan and whether it ran, so an empty report is never mistaken for a full check.
    - Each finding carries three separate signals: **severity** (how bad the bug is), **exploit activity** (CISA KEV,
@@ -99,52 +100,29 @@ exposure_audit 0.9.6 — /srv/shop (working tree on main (4f2c9a1d0be), with unc
    exposure_audit init --ci
    ```
 
-## New in 0.9
+## New in 0.10
 
-**0.9.6: `fail_on` no longer misses findings without a severity, or a list of Ruby advisories it could not download.** `fail_on: low`
-now counts unrated findings, and a higher level says how many it left out. Far fewer are unrated, as the gem reads the newer CVSS 4.0
-scores. Without any list of Ruby advisories the run exits with [status 2](#usage). "Really exposed" needs more than a gem that Rails
-loads at boot, and npm audit findings list only the installed copies that are affected. A CI job can fail where it passed before:
-[what to do then](CHANGELOG.md#096-2027-01-02).
+**npm updates are reviewed before you install them**, as gem updates already were. Every package that a lockfile change adds or
+updates is compared with the version before it, by what npm publishes about both: a version that npm took down, a new install
+script, a dependency that somebody else published days ago, a missing signature. No package is downloaded or run
+([what it flags](#reviewing-npm-updates-before-you-install-them)). A high-risk update fails the run; to only report:
 
-**0.9.5: Fix first no longer suggests an npm version that npm marks as deprecated.** For lodash 4.17.20 it gave 4.18.0, the
-lowest version that fixes its advisories and, in npm's words, a "Bad release". It now gives 4.18.1 and says why. This asks
-npm's registry about the suggested versions ([what is sent, and how to turn it off](#privacy-what-leaves-your-machine)).
+```yaml
+# .exposure_audit.yml
+npm_diff:
+  fail_on: none
+```
 
-**0.9.4: install steps for the Ruby that comes with macOS**, where `gem install exposure_audit` alone stops with "bundler requires
-Ruby version >= 3.2.0" ([the three commands](docs/compatibility.md#the-ruby-that-comes-with-macos)). The scans are the same as in 0.9.3.
+**pnpm projects: packages that were never checked now are.** Newer pnpm versions write `pnpm-lock.yaml` in two parts, and only the
+first, about pnpm itself, was read. Nothing in the report said so. If your project uses pnpm, expect new findings. What only
+development dependencies pull in is "Installed only, safe" there too, as it already was for npm and Yarn.
 
-**0.9.3: a check no longer passes because nothing was checked.** With `fail_on` set and OSV.dev out of reach, the run found
-nothing and passed. It now exits with [status 2](#usage) and names the scans that did not run. Advisories on the Java build of
-a gem, which only JRuby uses, and CVEs of Ruby's own rexml, uri, resolv or erb when `Gemfile.lock` has a fixed version, are
-"Installed only, safe" now.
+**Also:** packages that Yarn installs under another name are looked up by their real name, and scans that run at the same time no
+longer disturb each other. What can fail a CI job that passed before: [CHANGELOG](CHANGELOG.md#0100-2027-01-02).
 
-**0.9.2: no crash on files in another encoding, and two kinds of wrong findings gone.** One Latin-1 character in a `Gemfile`,
-`Dockerfile` or copied library stopped the scan. An action pinned to the commit that fixes an advisory is no longer reported
-because the comment beside it is old, and other findings on a commit say that the version comes from the comment. An advisory
-about a Devise module counts as used only when the app turns that module on.
-
-**0.9.1: fewer false "the app's own code uses it".** All 126 such findings of 0.9.0 on 50 public Rails apps were checked
-against the apps' source: 33 were wrong. In 0.9.1, 7 of 102 are. A method that the advisory recommends, a line that only
-mentions a class, and a common method on some other object no longer count. The findings, their severities and what fails a
-run stay the same.
-
-**0.9.0: corrected verdicts. "Really exposed" now has a real reason.** 0.8.0 was run on 50 public Rails apps and a sample of its
-verdicts was checked against their source. It often took a name an advisory mentions in passing as proof that the app uses the vulnerable
-code. On those apps, "Really exposed" went from 1,186 findings to 774 and "Installed only, safe" from 888 to 1,530, so your
-numbers will change too. The findings themselves, their severities and what fails a run stay the same.
-
-- **Only names that belong to the vulnerable package count.** `File.join`, `Object.keys`, `example.com` or another library's
-  class in an advisory prove nothing. "The app's own code uses it" went from 731 findings to 154.
-- **Yarn and pnpm: packages that only development dependencies pull in** are "Installed only, safe", as they already were
-  for npm.
-- **"Your code does not call it" is not "safe"** for Rack, Puma and Rails, whose code runs on every request. The reason now
-  says so.
-- **A setting that does nothing is said**: a misspelt or misplaced key in `.exposure_audit.yml` gets a note, with the one you
-  probably meant. A `--config` file that does not exist is an error.
-- **The banner is green only when nothing exposed was found**, and says first what a change adds to its base.
-- **[A comment on the merge request](#gitlab)**, now for GitLab too.
-
+0.9 corrected the verdicts, after running the gem on 50 public Rails apps and checking its answers against their source: "Really
+exposed" now has a real reason. A check with `fail_on` no longer passes because a scan could not run or a finding has no severity.
+Fix first no longer suggests npm versions that are marked as deprecated, and a comment on merge requests came to GitLab too.
 0.8.0 added the comment on pull requests, `init --ci`, the README badge, and the check of how a gem update was released.
 0.7.0 added the GitHub Action, the Docker image, failing only on new findings, the command for each fix, and the end of
 life of Rails, Django and Python, and corrected Ruby and Node.js versions that showed 0 CVEs.
@@ -173,6 +151,7 @@ Every source is found anywhere in the project, not only at the root. That includ
 | `runtimes` | the Ruby, Node.js and Python versions the project pins: `.ruby-version`, `.rvmrc`, `.nvmrc`, `.node-version`, `.tool-versions`, `Gemfile` `ruby`, `Gemfile.lock` `RUBY VERSION`, `package.json` `engines` and `volta`, Dockerfile `FROM ruby:`/`FROM node:`/`ARG RUBY_VERSION=`, compose images; Node.js LTS codenames (`lts/hydrogen`, `node:gallium-alpine`) and lines (`18.x`, `^16.13.0`) too. For Python: `.python-version`, `runtime.txt`, `.tool-versions`, `Pipfile`, `FROM python:`. Also the Rails and Django versions in the lockfiles, for their end of life | CVEs for that exact version: NVD, plus Node.js's own advisory list and, for Ruby, the ruby-advisory-db. endoflife.date (end of support, latest patch) |
 | `services` | the servers and base OS images the project runs in containers: `FROM` lines in Dockerfiles and `image:` lines in compose files. PostgreSQL (`postgres`, `postgis/postgis`), MySQL, MariaDB, Redis, Elasticsearch, MongoDB, Memcached, RabbitMQ and nginx, including their `bitnami/` images; Debian, Ubuntu and Alpine, also from the suffix of other images (`ruby:3.3-slim-bookworm`, `node:20-alpine3.19`). Reads `${VAR:-default}` tags; skips untagged and `latest` images | endoflife.date (end of support, latest patch). For an exact server version (`redis:7.2.4`), NVD CVEs too. OS images get end-of-life only: their CVEs are in their packages, which need an image scanner such as `trivy image` |
 | `gem_diff` | gems added or updated in each `Gemfile.lock` since a git ref (`--base`; `HEAD` when the working tree is scanned): the old and new `.gem` files, read as data; for new gems (also ones only in the `Gemfile` so far), the name, downloads and age | the version before it, the tags in the gem's source repository, a list of the most downloaded gem names that ships with this gem, and the gem's release history on rubygems.org ([below](#reviewing-gem-updates-before-you-install-them)) |
+| `npm_diff` | npm packages added or updated in each `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml` and `bun.lock` since the same git ref | what npm's registry says about the version before it, the package's release history and the dependencies it adds ([below](#reviewing-npm-updates-before-you-install-them)) |
 | `bundler_audit` | `bundle-audit check --update` on every `Gemfile.lock` | ruby-advisory-db |
 | `npm_audit` | `npm audit --package-lock-only` on every `package-lock.json` with whichever npm is on the PATH, 6 or newer (yarn, pnpm and bun lockfiles are covered by OSV only). Also asks whether npm marks a version that [Fix first](#fix-first) suggests as deprecated, for every npm package | npm registry advisories |
 | `brakeman` | the app's own Ruby code: every folder with a `config/application.rb`, or `config/environment.rb` for Rails 2.x (so `src/` or `apps/web` in a monorepo too) | Brakeman's checks (SQL injection, XSS, mass assignment, ...) |
@@ -215,8 +194,8 @@ So that "no findings" is read correctly:
   PHP, .NET or Rust lockfiles.
 - **OS packages inside container images** are not checked (only the image's end of life); use `trivy image`.
 - **Unknown vulnerabilities.** Advisories come from OSV.dev, NVD, ruby-advisory-db and npm. A bug nobody has
-  reported yet is not found. The gem update review looks for risky *changes* and for suspicious names of new gems,
-  which can catch some new malware, but it is a heuristic, not a guarantee.
+  reported yet is not found. The reviews of gem and npm updates look for risky *changes*, and for suspicious names of new
+  gems, which can catch some new malware, but they are heuristics, not a guarantee.
 - **Private registries.** Gems and npm packages from a private server are listed, but no advisory database
   knows about them.
 
@@ -230,7 +209,7 @@ group :development do
 end
 ```
 
-To stay on one release line (new scans arrive in minor versions), pin it: `gem "exposure_audit", "~> 0.9.0"`.
+To stay on one release line (new scans arrive in minor versions), pin it: `gem "exposure_audit", "~> 0.10.0"`.
 
 Or on its own, without touching the app:
 
@@ -264,8 +243,8 @@ project files ──► sources ──► packages ──► advisories ──�
                   images, ...  came from    Brakeman       added        evidence)    and VEX
 ```
 
-Every scan reads files only. Lookups send package names, versions and advisory ids, never code. The gem update
-review compares each changed gem with its previous version. [docs/architecture.md](docs/architecture.md) has the
+Every scan reads files only. Lookups send package names, versions and advisory ids, never code. The update
+reviews compare each changed gem or npm package with its previous version. [docs/architecture.md](docs/architecture.md) has the
 steps, the source files behind each one, and how to add a scan.
 
 ## Usage
@@ -274,7 +253,7 @@ steps, the source files behind each one, and how to add a scan.
 exposure_audit                              # scan the current directory
 exposure_audit scan path/to/app             # scan another project
 exposure_audit scan --ref origin/main       # scan a branch as committed, without checking it out
-exposure_audit scan --base origin/main      # also review every gem changed in Gemfile.lock since origin/main
+exposure_audit scan --base origin/main      # also review every gem and npm package changed since origin/main
 exposure_audit scan --skip brakeman,npm_audit
 exposure_audit scan --only gems,npm         # just these (the exposure check is kept)
 exposure_audit scan --fail-on high          # exit 1 if anything high or critical is open
@@ -290,7 +269,7 @@ exposure_audit help
 | Option | Meaning |
 |---|---|
 | `--ref REF` | read the files from a git ref (branch, tag, commit) instead of the working tree |
-| `--base REF` | review the gems changed in `Gemfile.lock` since this ref (default: `HEAD` when the working tree is scanned); with `--new-only`, the ref to compare findings with |
+| `--base REF` | review the gems and npm packages that changed in the lockfiles since this ref (default: `HEAD` when the working tree is scanned); with `--new-only`, the ref to compare findings with |
 | `--config FILE` | settings file (default `.exposure_audit.yml` in the project) |
 | `-o, --output DIR` | report folder |
 | `-f, --format html,md,json,sarif,cyclonedx,vex,summary,comment,badge` | report formats (`sarif` for GitHub code scanning, `cyclonedx` for an SBOM, `vex` for a CycloneDX VEX, `summary` for one short Markdown page, `comment` for what a pull request adds, `badge` for a README) |
@@ -311,8 +290,8 @@ bin/rails exposure_audit:scan ARGS="--skip brakeman --fail-on high"
 bin/rails exposure_audit:init
 ```
 
-Exit status: `0` when nothing is at or above `fail_on` and no gem update is as risky as `gem_diff.fail_on`
-(high, by default), `1` when something is, `2` on an error (bad option, unknown ref, unreadable config, `--new-only` with nothing to
+Exit status: `0` when nothing is at or above `fail_on` and no gem or npm update is as risky as `gem_diff.fail_on` or
+`npm_diff.fail_on` (high, by default), `1` when something is, `2` on an error (bad option, unknown ref, unreadable config, `--new-only` with nothing to
 compare with). With `fail_on` set, it is also `2` when nothing was found but a scan that looks for findings could not run,
 such as when OSV.dev cannot be reached: a check must not pass because nothing was checked. The last line names the
 scans; run it again, or turn them off with `--skip`. `bundler_audit` counts when it has no list of Ruby advisories at all; an
@@ -457,19 +436,58 @@ of high risk, and does not fail the run.
 Gems locked to a server other than rubygems.org are not looked up there: the report says how many were left out,
 and from which server. If the server is a mirror of rubygems.org, add its host to `gem_diff.mirrors`.
 
+## Reviewing npm updates before you install them
+
+Stolen npm accounts have published bad versions of very common packages. Such a version is usually taken down within
+hours, and no advisory knows it while it spreads. The `npm_diff` scan looks at every package that a change to
+`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml` or `bun.lock` adds or updates, the indirect ones too, before you install them:
+
+```bash
+npm update axios --package-lock-only   # changes the lockfile only; installs nothing
+exposure_audit                         # reviews every npm package that changed since HEAD
+npm ci                                 # once the review looks right
+```
+
+It asks npm's registry what is published about the old and the new version. No package is downloaded, unpacked or run.
+
+| Risk | What changed |
+|---|---|
+| **high** | the version is no longer on npm (npm takes malicious versions down, and authors remove broken ones); it now runs a script during `npm install`; it now installs a dependency from outside npm's registry (git, a URL); it adds a dependency that npm blocked, or one that somebody else first published less than 30 days ago; a package new to the project that is as young and runs an install script |
+| **medium** | it adds a dependency that young from the same maintainers; it is not signed by the project's public build ([provenance](https://docs.npmjs.com/generating-provenance-statements)) and the version before was (**high** together with another of these, or when the npm account that published it never published this package before); a package new to the project that is less than 30 days old |
+| **low** | a package new to the project that runs an install script; a flagged version less than 3 days old |
+
+Example: in March 2026 a stolen account published axios 1.14.1. Its only change was a new dependency, a day old and from another
+account, that ran a script on install. Both are high risk here: by these rules while they were on npm, and now because they are gone.
+
+To see how often it warns for nothing, 2,056 real updates in 21 public Rails apps were reviewed as if on the day after their
+release: none was high, 11 were medium.
+
+A high-risk update makes the run exit with status 1 (`npm_diff.fail_on: high`); set it to `none` to only report. **Checked the
+package, and it is fine?** Accept that one version, or the name of a package that is new to the project:
+
+```yaml
+# .exposure_audit.yml
+npm_diff:
+  allow: ["some-package 1.2.3", "my-new-package"]
+```
+
+Packages from git or from another registry are left out, and the report says how many. If that registry is a mirror of npm's,
+add its host to `npm_diff.mirrors`. The review takes 1 to 4 seconds for up to 40 changed packages and about half a minute for
+300, the most it reviews in one run (`npm_diff.max_packages`; new packages first). When no lockfile changed, it asks nothing.
+
 ## The report
 
 Written to `exposure-audit-report/` (configurable):
 
 | File | Contents |
 |---|---|
-| `index.html` | one self-contained page: a status banner that says what to fix first (click it to jump to those findings), summary cards with a severity bar, **Fix first** (one action per vulnerable package, [below](#fix-first)), **gem updates to review**, **what was checked** (every scan and whether it ran), **what's new**, every finding (with one-click filters for malicious, known exploited, each verdict, new, not in the base, critical and high, and ignored, plus a search box), Brakeman warnings, runtimes, services and base images, the sources read, and the full package list with a filter box. A **Light / Dark** switch in the header (light by default; the choice is remembered in the browser), and a print layout |
+| `index.html` | one self-contained page: a status banner that says what to fix first (click it to jump to those findings), summary cards with a severity bar, **Fix first** (one action per vulnerable package, [below](#fix-first)), **gem and npm updates to review**, **what was checked** (every scan and whether it ran), **what's new**, every finding (with one-click filters for malicious, known exploited, each verdict, new, not in the base, critical and high, and ignored, plus a search box), Brakeman warnings, runtimes, services and base images, the sources read, and the full package list with a filter box. A **Light / Dark** switch in the header (light by default; the choice is remembered in the browser), and a print layout |
 | `report.md` | the same, as Markdown (for a PR comment, a wiki or a ticket) |
-| `report.json` | everything, for scripts and dashboards, including `fix_first`, `coverage` and `gem_updates` |
+| `report.json` | everything, for scripts and dashboards, including `fix_first`, `coverage`, `gem_updates` and `npm_updates` |
 | `report.sarif` | with `--format sarif`: SARIF 2.1.0, one result per finding and file, for GitHub code scanning (`github/codeql-action/upload-sarif`); ignored findings are marked suppressed |
 | `sbom.cdx.json` | with `--format cyclonedx`: a CycloneDX 1.5 SBOM of every package, runtime, server and base OS image found, with package URLs (purl), dev/runtime scope, the file each came from, each package's checksum from its lockfile (`hashes`: Gemfile.lock `CHECKSUMS`, and the `integrity` of package-lock, yarn v1, pnpm and bun) and the dependency graph (`dependencies`: the project's direct packages, and which package pulls in which) |
 | `vex.cdx.json` | with `--format vex`: a CycloneDX 1.5 VEX with each finding's verdict as its analysis state (below), its reason and up to three evidence lines (`detail`, and `exposure_audit:evidence` properties), so tools that read VEX (Dependency-Track, Trivy, Grype) stop re-flagging what is installed but not exposed. Its `affects` refs point into the SBOM written in the same run. Brakeman findings are about the app's own code, not a package, so they are left out |
-| `summary.md` | with `--format summary`: one short page for a CI job: counts, what is new, risky gem updates, what to fix first |
+| `summary.md` | with `--format summary`: one short page for a CI job: counts, what is new, risky gem and npm updates, what to fix first |
 | `comment.md` | with `--format comment`: what a pull request adds, one row per package, for a comment on it. With `--base`, every open finding is compared with the base, which takes a second scan |
 | `badge.svg` | with `--format badge`: a [README badge](#readme-badge) with the number of really exposed findings |
 | `packages.csv` | every package checked: name, version, ecosystem, source, direct/transitive, runtime/dev, vulnerable or not |
@@ -558,6 +576,8 @@ scans:
   gem_diff: true        # gems added or updated in Gemfile.lock since gem_diff.base: downloads the old and new
                         # .gem from rubygems.org (read as data, never run) and flags risky changes,
                         # and new gems whose name is unknown there or almost a well-known gem's
+  npm_diff: true        # the same for packages added or updated in package-lock.json, yarn.lock, pnpm-lock.yaml and
+                        # bun.lock: asks npm's registry about the old and new version; nothing is downloaded
   bundler_audit: true   # `bundle-audit check --update` on every Gemfile.lock (bundled with this gem)
   npm_audit: true       # `npm audit --package-lock-only` on every package-lock.json (needs npm on PATH),
                         # and asks npm's registry whether a version that Fix first suggests is deprecated
@@ -567,8 +587,8 @@ scans:
   brakeman: true        # Brakeman static analysis of the app's own code (bundled with this gem)
 
 gem_diff:
-  base:                 # git ref to compare Gemfile.lock with (--base); empty = HEAD when the working tree
-                        # is scanned, nothing when --ref is
+  base:                 # git ref to compare Gemfile.lock with (--base), for npm_diff too; empty = HEAD when
+                        # the working tree is scanned, nothing when --ref is
   fail_on: high         # exit 1 when a gem update is this risky: none | low | medium | high
   max_gems: 50          # review at most this many changed gems per run
   min_downloads: 1000   # a newly added gem with fewer downloads than this is flagged (0 = never)
@@ -579,6 +599,14 @@ gem_diff:
                         # a signature from its public build (rubygems.org)
   mirrors: []           # hosts of your own mirrors of rubygems.org (gems.example.com): gems locked to them
                         # are reviewed like rubygems.org ones. Gems from any other server are not reviewed
+
+npm_diff:
+  fail_on: high         # exit 1 when an npm update is this risky: none | low | medium | high
+  max_packages: 300     # review at most this many changed packages per run
+  allow: []             # what you have checked: "name 1.2.3" for one version of a package, "name" for a package
+                        # that is new to the project
+  mirrors: []           # hosts of your own mirrors of npm's registry (npm.example.com): packages locked to them
+                        # are reviewed like the others. Packages from git or another registry are not reviewed
 
 bundler_audit:
   update: true          # refresh the ruby-advisory-db before checking (`--update`)
@@ -710,8 +738,8 @@ exposure_audit init --ci            # GitHub, or GitLab when the project is ther
 ```
 
 It writes one file and never replaces one you have (`--force` does). Commit it, and the scan runs on every pull request
-and, on GitHub, once a week. A pull request that adds a high or critical finding, or a high-risk gem update, fails; to
-only report, set `fail-on` to `none` in that file and `gem_diff.fail_on` to `none` in `.exposure_audit.yml`.
+and, on GitHub, once a week. A pull request that adds a high or critical finding, or a high-risk gem or npm update, fails; to
+only report, set `fail-on` to `none` in that file, and `gem_diff.fail_on` and `npm_diff.fail_on` to `none` in `.exposure_audit.yml`.
 
 **A failed check does not stop a merge by itself.** On GitHub, make it a required status check (Settings > Rules). On GitLab, turn
 on Settings > Merge requests > Pipelines must succeed.
@@ -735,7 +763,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: audit
-        uses: vikashagarwal/exposure_audit@v0.9.6
+        uses: vikashagarwal/exposure_audit@v0.10.0
         with:
           fail-on: high
           comment: true
@@ -744,8 +772,8 @@ jobs:
         with: { name: exposure-audit-report, path: exposure-audit-report }
 ```
 
-The job summary shows the counts, what is new, risky gem updates and what to fix first; the findings are also marked on
-the changed files. On a pull request the action compares with the commit it goes into: it reviews every gem the pull
+The job summary shows the counts, what is new, risky gem and npm updates and what to fix first; the findings are also marked on
+the changed files. On a pull request the action compares with the commit it goes into: it reviews every gem and npm package the pull
 request adds or updates, and only **new** findings at or above `fail-on` fail the job. On other events, every open
 finding at or above `fail-on` counts.
 
@@ -764,7 +792,7 @@ finding at or above `fail-on` counts.
 
 Outputs: `report` (the folder), `sarif`, `open`, `really-exposed` and `new`. It runs on Linux runners and builds its
 image from the version you name, so pinning it to a commit pins everything of ours it runs:
-`vikashagarwal/exposure_audit@<commit> # v0.9.6`.
+`vikashagarwal/exposure_audit@<commit> # v0.10.0`.
 
 To list the findings under the repository's **Security** tab (free for public repositories), add
 `security-events: write` to `permissions` and this step:
@@ -777,7 +805,7 @@ To list the findings under the repository's **Security** tab (free for public re
 
 #### The comment
 
-With `comment: true`, a pull request that adds a finding or a risky gem update gets one comment, updated on every push.
+With `comment: true`, a pull request that adds a finding or a risky gem or npm update gets one comment, updated on every push.
 One that adds nothing gets none. It needs `pull-requests: write` in `permissions`.
 
 - Every finding is compared with the base for it, not only those at or above `fail-on`, so the base is scanned too.
@@ -836,7 +864,7 @@ git, npm and pip, for amd64 and arm64. It leaves out **Brakeman**, whose license
 own code is not checked. To add it, if its license suits you:
 
 ```dockerfile
-FROM ghcr.io/vikashagarwal/exposure_audit:0.9.6
+FROM ghcr.io/vikashagarwal/exposure_audit:0.10.0
 RUN gem install --no-document brakeman -v "< 10"
 ```
 
@@ -871,8 +899,8 @@ exposure_audit scan --fail-on high --new-only                      # new since t
   question.
 - **Without `--base`**, it compares with the last run (`history.json` in the report folder). If there is none, the run
   stops with status 2 instead of passing: "nothing to compare with" is not "nothing new".
-- Everything stays in the report; what is new is marked. A risky gem update still fails the run on its own
-  (`gem_diff.fail_on`).
+- Everything stays in the report; what is new is marked. A risky gem or npm update still fails the run on its own
+  (`gem_diff.fail_on`, `npm_diff.fail_on`).
 
 ## Privacy: what leaves your machine
 
@@ -890,6 +918,7 @@ requests go out:
 | `api.first.org` (EPSS) | the CVE ids of the findings, 100 per request |
 | npm registry (`npm audit`) | the lockfile's package names and versions, as `npm audit` always does |
 | `registry.npmjs.org` | the names of the vulnerable npm packages and the versions Fix first suggests for them, to see whether npm marks one as deprecated (turn off with `scans.npm_audit: false`, together with `npm audit`) |
+| `registry.npmjs.org` (`npm_diff`) | the names and versions of the npm packages that changed since the base ref, and the names of the dependencies they add: what is published about them is read, no package is downloaded. Packages locked to git or another registry are left out (turn off with `scans.npm_diff: false`) |
 | GitHub (ruby-advisory-db) | nothing: a `git pull` of the list or, without `git`, a download of it (under 1 MB, from `codeload.github.com`) |
 | `rubygems.org` (`gem_diff`) | the names and versions of the gems that changed since the base ref (for new gems, also names that are only in the `Gemfile` so far): their release history, download count, and their old and new `.gem` files are downloaded. Gems locked to another gem server are left out |
 | `github.com`, `gitlab.com`, `codeberg.org` (`gem_diff`) | the address of the public repository that a changed gem names as its source, to read its tag names (turn off with `gem_diff.release_source: false`) |
@@ -898,7 +927,7 @@ requests go out:
 | PyPI (`pip install --dry-run`) | the requirement names, to resolve unpinned Python requirements (turn off with `python.resolve: false`) |
 
 Answers are cached in `~/.cache/exposure_audit` (OSV details, the GitHub Actions list, end-of-life data, the KEV catalog,
-EPSS scores and npm's deprecation marks for a day, a repository's tag names too; downloaded `.gem` files for good, as a published version never changes). Set
+EPSS scores, npm's deprecation marks and what it publishes about a package for a day, a repository's tag names too; downloaded `.gem` files for good, as a published version never changes). Set
 `NVD_API_KEY` to raise NVD's rate limit; it is sent only to NVD.
 
 ### No AI needed
@@ -909,7 +938,7 @@ rules (lockfile parsing, advisory lookups, code searches), so the same project g
 time, and it runs offline apart from those lookups.
 
 What it needs: Ruby 2.3 or newer (Brakeman and bundler-audit are installed with the gem), and optionally `npm`
-for `npm audit`, `python3` with pip for unpinned Python requirements, and `git` for `--ref`, `--base` and the gem update review. A scan
+for `npm audit`, `python3` with pip for unpinned Python requirements, and `git` for `--ref`, `--base` and the update reviews. A scan
 whose tool is missing is skipped with a note.
 
 The only AI-related things in it are checks: the gem update review flags a new gem version that touches AI
@@ -950,13 +979,18 @@ treats a `.claude/` folder as tooling, like `scripts/` or `docs/`.
   scanner such as `trivy image` for those.
 - **The gem update review reads patterns, not intent.** It flags what changed in a gem's files and metadata; it
   does not run the code, follow calls built at runtime, or read compiled extension code. It covers gems from
-  rubygems.org only (not git, path or private-registry gems, and not npm or Python packages), reads the plain
+  rubygems.org only (not git, path or private-registry gems, and not Python packages), reads the plain
   `ruby` build of a gem with platform builds, skips `.gem` files over 25 MB, and reviews at most
   `gem_diff.max_gems` changed gems per run (new gems first). The name checks know the 2,000 most downloaded gems and
   the project's own; a lookalike of any other gem, or one two letters away, shows up only by its low downloads. A
   gem that is in the `Gemfile` but not locked yet is looked up on rubygems.org unless the `Gemfile` gives it a
   `source:`, `git:` or `path:`. It checks that a release has a tag, not that the gem holds the same files as that tag,
   and that a signature is there, not that it is valid (rubygems.org checks that). It does not check owner changes.
+- **The npm update review reads what npm publishes about a version, not its files.** Bad code inside a file that the package
+  already had is not seen, unless the version also changed one of the things in
+  [the table](#reviewing-npm-updates-before-you-install-them). It does not check new packages for made-up or lookalike names, as the
+  gem review does. It checks that a version has a signature, not that it is valid. A package that npm's registry does not know
+  counts as private: it is named in the report and does not fail the run.
 - **Fix first picks versions from the advisories.** The suggested version is the lowest one every advisory
   lists as fixed or, when npm marks that one as deprecated, the next one that is not. Yanked gems and Python releases are
   not looked up. It does not check the version for other advisories: run the scan again after upgrading. What holds a

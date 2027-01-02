@@ -88,7 +88,8 @@ class RemediationTest < Minitest::Test
       r = result([], scans: { "osv" => "12 package versions", "vendored_js" => "3 library versions", "bundled_js" => "0 library versions",
                               "assets" => "none found", "bundler_audit" => "9 advisories", "npm_audit" => "not run / failed",
                               "runtimes" => "2 pinned versions", "services" => "0 image versions", "exploits" => "failed",
-                              "gem_diff" => "0 changed gems since HEAD", "exposure" => "done" },
+                              "gem_diff" => "0 changed gems since HEAD", "npm_diff" => "0 changed npm packages since HEAD",
+                              "exposure" => "done" },
                  manifests: [manifest(:gemfile_lock), manifest(:yarn), manifest(:npm)],
                  notes: ["npm-audit: npm was not found on the PATH; install Node.js"])
       cov = {}

@@ -285,7 +285,7 @@ module ExposureAudit
           packages << Package.new(name: name, version: info["version"], ecosystem: "npm", lockfile: path,
                                   direct: top && (direct_prod.include?(name) || direct_dev.include?(name)),
                                   dev: info["dev"] ? true : (info["devOptional"] ? nil : false),
-                                  parents: [], origin: :lockfile, integrity: info["integrity"])
+                                  parents: [], origin: :lockfile, integrity: info["integrity"], hosts: hosts_in(info["resolved"]))
         end
         deps = {}
         data["packages"].each do |key, info|
@@ -314,7 +314,8 @@ module ExposureAudit
             if version =~ /\A\d/
               packages << Package.new(name: name, version: version, ecosystem: "npm",
                                       lockfile: path, direct: parent.nil?, dev: info["dev"] ? true : false,
-                                      parents: parent ? [parent] : [], origin: :lockfile, integrity: info["integrity"])
+                                      parents: parent ? [parent] : [], origin: :lockfile, integrity: info["integrity"],
+                                      hosts: hosts_in(info["resolved"]))
             end
             walk.call(info["dependencies"], name)
           end
@@ -329,9 +330,11 @@ module ExposureAudit
     def parse_yarn(text, path, source)
       pkg_json = package_json(source, path)
       packages = []
+      written = [] # the name each package has in package.json: its own, or an alias ("old-lodash@npm:lodash@^3.0.0")
       parents = Hash.new { |h, k| h[k] = [] }
       current = nil
       owner = nil
+      real = nil
       in_deps = false
       text.each_line do |line|
         if line =~ /\A(?!\s|#)"?(.+?)"?:\s*\z/
@@ -339,10 +342,20 @@ module ExposureAudit
           in_deps = false
           next current = owner = nil if desc.start_with?("__metadata")
 
-          current = owner = desc.sub(/\A(@?[^@]+)@.*\z/, '\1')
+          current = desc.sub(/\A(@?[^@]+)@.*\z/, '\1')
+          real = desc[/\A@?[^@]+@npm:(@?[^@]+)@/, 1]
+          owner = real || current
         elsif current && line =~ /\A\s+version:?\s+"?([^"\s]+)"?/
           packages << js_package(current, Regexp.last_match(1), path, pkg_json)
+          packages.last.name = owner
+          written << current
           current = nil
+        elsif owner && !packages.empty? && line =~ /\A  resolved "?([^"\s]+)/
+          packages.last.hosts = hosts_in(Regexp.last_match(1))
+        elsif owner && !packages.empty? && line =~ /\A  resolution: "?(@?[^@"]+)@([^"]+)/
+          # Berry says here what was installed, whatever the names and ranges above are.
+          packages.last.name = owner = Regexp.last_match(1)
+          packages.last.hosts = hosts_in(Regexp.last_match(2))
         elsif owner && !packages.empty? && line =~ /\A  integrity "?(sha\d+-[A-Za-z0-9+\/=]+)"?\s*\z/
           # yarn v1 only; Berry's `checksum:` hashes its own zip, not the npm tarball, so it is left out.
           packages.last.integrity ||= Regexp.last_match(1)
@@ -354,7 +367,7 @@ module ExposureAudit
           in_deps = false
         end
       end
-      packages.each { |p| p.parents = parents[p.name].uniq }
+      packages.each_with_index { |p, i| p.parents = parents[written[i]].uniq }
       Manifest.new(path: path, kind: :yarn, packages: dedupe(packages), unpinned: [], error: nil).tap do |m|
         berry = text =~ /^__metadata:/ ? true : false # yarn 2 and newer
         m.define_singleton_method(:berry) { berry }
@@ -362,9 +375,22 @@ module ExposureAudit
     end
 
     def parse_pnpm(text, path, source)
-      data = Compat.yaml_load(text) || {}
       pkg_json = package_json(source, path)
-      packages = (data["packages"] || {}).map do |key, info|
+      # Newer pnpm versions can put two documents in the file: first pnpm itself, a tool that never ships, then the
+      # project's packages.
+      documents = text.split(/^---[ \t]*$/).map { |t| Compat.yaml_load(t) }.select { |d| d.is_a?(Hash) }
+      packages = documents.flat_map do |data|
+        tool = documents.size > 1 && (data["importers"] || {}).values.any? { |i| i.is_a?(Hash) && i["packageManagerDependencies"] }
+        pnpm_packages(data, path, tool ? {} : pkg_json).each { |p| p.dev = true if tool }
+      end
+      m = Manifest.new(path: path, kind: :pnpm, packages: dedupe(packages), unpinned: [], error: nil)
+      m.define_singleton_method(:workspaces) { documents.any? { |d| (d["importers"] || {}).size > 1 } }
+      m
+    end
+
+    def pnpm_packages(data, path, pkg_json)
+      found = {}
+      (data["packages"] || {}).each do |key, info|
         k = key.sub(%r{\A/}, "").sub(/\(.*\z/, "")
         name, version = if k =~ /\A(@?[^@]+)@([^@]+)\z/ then [Regexp.last_match(1), Regexp.last_match(2)]
         elsif k =~ %r{\A(@[^/]+/[^/]+|[^/]+)/([^/]+)\z} then [Regexp.last_match(1), Regexp.last_match(2)]
@@ -373,10 +399,53 @@ module ExposureAudit
 
         pkg = js_package(name, (info.is_a?(Hash) && info["version"]) || version, path, pkg_json)
         pkg.dev = true if info.is_a?(Hash) && info["dev"] == true
-        pkg.integrity = info.dig("resolution", "integrity") if info.is_a?(Hash) && info["resolution"].is_a?(Hash)
-        pkg
-      end.compact
-      Manifest.new(path: path, kind: :pnpm, packages: dedupe(packages), unpinned: [], error: nil)
+        if info.is_a?(Hash) && info["resolution"].is_a?(Hash)
+          pkg.integrity = info["resolution"]["integrity"]
+          pkg.hosts = hosts_in(info["resolution"]["tarball"] || info["resolution"]["repo"])
+        end
+        found[k] = pkg
+      end
+      pnpm_graph(data, found) if data["snapshots"].is_a?(Hash)
+      found.values
+    end
+
+    # What pulls in what, and what only devDependencies need. pnpm 9 and newer write it under "snapshots", for every
+    # project of a workspace; the versions before marked each package with "dev".
+    def pnpm_graph(data, found)
+      nodes = data["snapshots"]
+      # "7.29.7(peer@1.0.0)", or "string-width@4.2.3" for a package installed under another name.
+      refs = lambda do |info, kinds|
+        kinds.flat_map { |k| info.is_a?(Hash) && info[k].is_a?(Hash) ? info[k].to_a : [] }.map do |name, v|
+          v = (v.is_a?(Hash) ? v["version"] : v).to_s
+          nodes.key?(v) ? v : "#{name}@#{v}"
+        end
+      end
+      plain = ->(key) { key.sub(/\(.*\z/, "") }
+      below = nodes.map { |key, info| [key, refs.call(info, %w[dependencies optionalDependencies])] }.to_h
+      reach = lambda do |queue|
+        seen = {}
+        until queue.empty?
+          key = queue.shift
+          next if seen[key]
+
+          seen[key] = true
+          queue.concat(below[key] || [])
+        end
+        seen.keys.map { |key| [plain.call(key), true] }.to_h
+      end
+      projects = (data["importers"] || {}).values
+      ships = projects.flat_map { |i| refs.call(i, %w[dependencies optionalDependencies]) }
+      dev = projects.flat_map { |i| refs.call(i, %w[devDependencies]) }
+      direct = (ships + dev).map { |key| [plain.call(key), true] }.to_h
+      ships = reach.call(ships)
+      dev = reach.call(dev)
+      parents = Hash.new { |h, k| h[k] = [] }
+      below.each { |key, list| list.each { |k| parents[plain.call(k)] << found[plain.call(key)].name if found[plain.call(key)] } }
+      found.each do |key, pkg|
+        pkg.direct = direct.key?(key)
+        pkg.dev = ships.key?(key) ? false : (dev.key?(key) ? true : pkg.dev)
+        pkg.parents = parents.key?(key) ? parents[key].uniq : []
+      end
     end
 
     # bun.lock (Bun 1.2+, JSON with trailing commas). The older binary bun.lockb cannot be read.
@@ -403,16 +472,22 @@ module ExposureAudit
         deps = Array(info)[2].is_a?(Hash) ? (Array(info)[2]["dependencies"] || {}).keys : []
         deps.each { |d| parents[d] << name }
         sri = Array(info)[3]
-        [key, name, version, sri.is_a?(String) && sri =~ /\Asha\d+-/ ? sri : nil]
+        [key, name, version, sri.is_a?(String) && sri =~ /\Asha\d+-/ ? sri : nil, hosts_in(Array(info)[1])]
       end.compact
-      packages = list.map do |key, name, version, sri|
+      packages = list.map do |key, name, version, sri, hosts|
         pkg = js_package(name, version, path, pkg_json)
         pkg.direct = false if key != name
         pkg.integrity = sri
+        pkg.hosts = hosts
         pkg
       end
       packages.each { |p| p.parents = parents[p.name].uniq }
       Manifest.new(path: path, kind: :bun, packages: dedupe(packages), unpinned: [], error: nil)
+    end
+
+    # The host in the address a lockfile gives for a package, as a list; empty when it gives none (npm's registry).
+    def hosts_in(address)
+      address.to_s =~ %r{\A(?:[a-z]+\+)?[a-z]+://(?:[^/@]*@)?([^/:]+)}i ? [Regexp.last_match(1).downcase] : []
     end
 
     def package_json(source, lock_path)

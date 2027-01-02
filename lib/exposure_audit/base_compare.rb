@@ -8,7 +8,7 @@ module ExposureAudit
     module_function
 
     # Scans that only describe findings, or compare with a base themselves.
-    NOT_NEEDED = %w[gem_diff exploits exposure].freeze
+    NOT_NEEDED = %w[gem_diff npm_diff exploits exposure].freeze
 
     # findings: the ones that would fail the run or, for a comment on a pull request, all (all: true).
     # Returns { base:, new:, known:, all:, gaps: }.

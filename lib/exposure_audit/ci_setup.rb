@@ -106,8 +106,8 @@ module ExposureAudit
 
       def github_next(file)
         ["Commit it: the scan then runs on every pull request and once a week. A pull request that adds a finding, or a risky gem",
-         "update, gets one comment, and fails when it is high or critical. To only report, set fail-on to none in #{file}",
-         "and gem_diff.fail_on to none in #{Config::FILE_NAME}.",
+         "or npm update, gets one comment, and fails when it is high or critical. To only report, set fail-on to none in #{file}",
+         "and the fail_on of gem_diff and npm_diff to none in #{Config::FILE_NAME}.",
          "A failed check stops the merge only when it is a required status check (Settings > Rules)."]
       end
 
