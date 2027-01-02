@@ -106,6 +106,7 @@ module ExposureAudit
 
       # Exit with status 1 when an open, not-ignored finding is at or above this severity, and with status 2 when
       # nothing is but a scan that looks for them could not run (a lookup failed, a tool is missing).
+      # "low" also counts findings that have no severity yet.
       fail_on: none   # none | low | moderate | high | critical
 
       # Count only new findings for fail_on (--new-only): those the --base ref did not have or, without --base,

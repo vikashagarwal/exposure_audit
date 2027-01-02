@@ -309,8 +309,11 @@ Exit status: `0` when nothing is at or above `fail_on` and no gem update is as r
 (high, by default), `1` when something is, `2` on an error (bad option, unknown ref, unreadable config, `--new-only` with nothing to
 compare with). With `fail_on` set, it is also `2` when nothing was found but a scan that looks for findings could not run,
 such as when OSV.dev cannot be reached: a check must not pass because nothing was checked. The last line names the
-scans; run it again, or turn them off with `--skip`. `bundler_audit`, `npm_audit` and `exploits` do not count, as they only
-add to the other scans.
+scans; run it again, or turn them off with `--skip`. `bundler_audit` counts when it has no list of Ruby advisories at all; an
+older copy of the list is used, with a note. `npm_audit` and `exploits` do not count, as they only add to the other scans.
+
+A new advisory often has no severity yet: the report calls it "unrated". `fail_on: low` counts those too. A higher level does
+not, and the summary then says how many it left out.
 
 ## Is the app really exposed?
 
@@ -319,8 +322,8 @@ finding gets one of four verdicts, with the reason and the lines of code behind 
 
 | Verdict | Meaning | How it is decided |
 |---|---|---|
-| **Really exposed** | The app's own code uses the vulnerable package, or the part the advisory names, and it ships | a `require` of the gem, or a gem Rails loads at boot with `Bundler.require`; an `import`/`require` in the app's JavaScript; an `import` in the project's Python code, by the name Python uses (`yaml` for pyyaml); an import-map pin the app imports; a CDN tag in a view or layout; an asset gem's library pulled in by `//= require` or `@import`. When the advisory names the vulnerable function or option (`_.flatten`, `jQuery.extend`, `closeText`, `Foo::Bar`), that name is looked for in the app's code, and the matching lines are shown. It is a text search: read those lines before you rely on them |
-| **Probably exposed** | It ships, but no use of the vulnerable part was found in the app's code | a transitive dependency of something the app uses; a package declared but never imported; a package the app loads, when its code does not use the part the advisory names |
+| **Really exposed** | The app's own code uses the vulnerable package, or the part the advisory names, and it ships | a `require` of the gem, or a gem Rails loads at boot with `Bundler.require` and the app's code names (Puma, Rack and Rails need no name); an `import`/`require` in the app's JavaScript; an `import` in the project's Python code, by the name Python uses (`yaml` for pyyaml); an import-map pin the app imports; a CDN tag in a view or layout; an asset gem's library pulled in by `//= require` or `@import`. When the advisory names the vulnerable function or option (`_.flatten`, `jQuery.extend`, `closeText`, `Foo::Bar`), that name is looked for in the app's code, and the matching lines are shown. It is a text search: read those lines before you rely on them |
+| **Probably exposed** | It ships, but no use of the vulnerable part was found in the app's code | a transitive dependency of something the app uses; a package declared but never imported; a gem loaded at boot that the app's code never names; a package the app loads, when its code does not use the part the advisory names |
 | **Needs review** | Cannot be told from the code | depends on configuration or how it is deployed; a server image in a Dockerfile or compose file (exposed only if production runs that image, not a managed service) |
 | **Installed only, safe** | It is installed, but the running app never loads it | only in the Gemfile's `development`/`test` groups or `devDependencies`; only pulled in by those, or by build, lint or test tools (webpack, eslint, babel, jest, rimraf, ...); only in a maintenance or CI script folder (`script/`, `bin/`, `.github/`, ...); a copied library that no layout, view, asset list or script refers to (the report suggests deleting it) |
 
@@ -334,7 +337,9 @@ Where the code is looked for:
   another library's, host and file names, error classes, and common words (`public_send`, `Authorization`) when the
   advisory also names the library's own code.
 - **A common method counts only with its class.** For `Zip::File#read`, `.read` in a file that never names `Zip::File` is not
-  a match. A JavaScript name counts only in files that import the package.
+  a match, and neither is `File.read`, which is Ruby's own. A JavaScript name counts only in files that import the package.
+- **A setting counts with its value.** When an advisory is about `log_requests true`, `log_requests false` in `config/puma.rb`
+  is not a match.
 - **Tests, stories and the package manager's own files** (`.yarn/`) are not the app's code.
 - **Python names count only in files that import the package**, so `json.load` is not taken for `yaml.load`.
   Python's own names (`str.format`) are left out.
@@ -347,6 +352,9 @@ Where the code is looked for:
 
 **"Probably exposed" is not "safe".** Rack, Puma and Rails handle every request before your code sees it, so a hole there can
 be reachable although your code never names it. The reason says so for these gems.
+
+**When an advisory names no code**, there is nothing to look for, and the verdict only says how the package is loaded. The
+reason says so: read in the advisory what the flaw needs.
 
 The verdict is a static reading of the code. It points you at what to look at first; it does not replace
 reading the advisory. A "Really exposed" finding with evidence lines is the place to start.
@@ -611,6 +619,7 @@ report:
 
 # Exit with status 1 when an open, not-ignored finding is at or above this severity, and with status 2 when
 # nothing is but a scan that looks for them could not run (a lookup failed, a tool is missing).
+# "low" also counts findings that have no severity yet.
 fail_on: none   # none | low | moderate | high | critical
 
 # Count only new findings for fail_on (--new-only): those the --base ref did not have or, without --base,
@@ -925,7 +934,7 @@ treats a `.claude/` folder as tooling, like `scripts/` or `docs/`.
 - **Runtime CVEs.** Ruby's and Node.js's come from their own advisory lists as well as NVD. Python's and the servers'
   come from NVD only, which leaves many newer CVEs without version data, so a low count there is not a clean bill.
   Once a version line has ended, new advisories no longer say whether it is affected: move off it. The Ruby list
-  often gives no severity; those findings are "UNRATED" and do not count for `fail_on`.
+  often gives no severity; those findings are "UNRATED" and count only for `fail_on: low`.
 - **Server images are read from the project's files.** A compose file may describe only local development
   while production runs a managed database or cache, so service findings are "Needs review". Images from a
   private registry (`registry.example.com/postgres:16`) are not recognised as the server they hold. A tag that

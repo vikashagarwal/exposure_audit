@@ -62,7 +62,7 @@ module ExposureAudit
       Finding.new(
         id: vuln["id"], aliases: Array(vuln["aliases"]), kind: :package,
         title: vuln["summary"].to_s.empty? ? "#{pkg.name} advisory" : vuln["summary"],
-        summary: vuln["summary"].to_s, details: vuln["details"].to_s[0, 1500],
+        summary: vuln["summary"].to_s, details: vuln["details"].to_s[0, 1500], more: vuln["details"].to_s[1500, 20_000],
         severity: severity, score: score, vector: vector,
         published: vuln["published"].to_s[0, 10], modified: vuln["modified"].to_s[0, 10],
         references: Array(vuln["references"]).map { |r| r["url"] }.compact.uniq.first(8),

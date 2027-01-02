@@ -152,6 +152,47 @@ class NodeVersionsTest < Minitest::Test
     assert_equal true, T.npm6_findings(report, m).first.affects.first[:dev]
   end
 
+  # One advisory on example-lib, and its installed copies: [version, dev].
+  def affected(range, copies, npm6: false)
+    packages = { "" => { "name" => "app" } }
+    copies.each_with_index do |(version, dev), i|
+      packages[i.zero? ? "node_modules/example-lib" : "node_modules/parent-#{i}/node_modules/example-lib"] = { "version" => version, "dev" => dev }
+    end
+    report = Marshal.load(Marshal.dump(npm6 ? NPM6 : NPM7))
+    if npm6 then report["advisories"]["1001"].merge!("vulnerable_versions" => range, "findings" => [])
+    else report["vulnerabilities"]["example-lib"]["via"][0]["range"] = range
+    end
+    findings = T.public_send(npm6 ? :npm6_findings : :npm_findings, report, parse("lockfileVersion" => 3, "packages" => packages))
+    assert_equal 1, findings.size
+    findings.first.affects.map { |a| [a[:version], a[:dev]] }
+  end
+
+  def test_only_the_copies_in_the_advisorys_range_are_affected
+    [false, true].each do |npm6|
+      assert_equal [["11.0.13", nil]], affected(">=11.0.0 <11.0.14", [["11.0.13", false], ["3.1.5", false]], npm6: npm6)
+      assert_equal [["11.0.13", nil], ["3.1.5", nil]], affected("<3.1.6 || >=11.0.0 <11.0.14", [["11.0.13", false], ["3.1.5", false], ["5.0.0", false]], npm6: npm6)
+      assert_equal [["11.0.13", true]], affected(">=11.0.0 <11.0.14", [["11.0.13", true], ["3.1.5", false]], npm6: npm6), "only the development copy"
+      assert_equal [["11.0.13", nil]], affected(">=11.0.0 <11.0.14", [["11.0.13", false], ["3.1.5", true]], npm6: npm6)
+    end
+  end
+
+  def test_a_copy_is_left_out_only_when_that_is_certain
+    both = [["2.0.0", false], ["1.0.0", false]]
+    all = [["2.0.0", nil], ["1.0.0", nil]]
+    assert_equal all, affected("github:example/lib", both), "a range it cannot read"
+    assert_equal all, affected(nil, both), "no range"
+    assert_equal all, affected(">=3.0.0", both), "npm found one, so the finding stays"
+  end
+
+  def test_a_pre_release_at_the_edge_of_the_range_stays
+    ["<2.0.0-beta.3", "<2.0.0", "<2", "1.0.0 - 2.0.0-beta.3"].each do |range|
+      assert_equal [["2.0.0-beta.1", nil], ["1.0.0", nil]], affected(range, [["2.0.0-beta.1", false], ["1.0.0", false]]), range
+    end
+    # Elsewhere the numbers alone decide.
+    assert_equal [["11.0.1", nil]], affected(">=11.0.0-alpha.1 <11.0.2", [["11.0.1", false], ["3.1.5", false]])
+    assert_equal [["1.0.0", nil]], affected("<2.0.0", [["3.0.0-rc.1", false], ["1.0.0", false]])
+  end
+
   # A stand-in npm on PATH that answers --version and prints a canned audit report, and logs its arguments.
   def with_fake_npm(version, report)
     skip "uses a POSIX shell script as npm" if Gem.win_platform?

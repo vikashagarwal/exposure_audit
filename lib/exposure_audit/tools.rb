@@ -198,12 +198,15 @@ module ExposureAudit
       bin = gem_bin("bundler-audit", "bundle-audit") or return [[], "bundler-audit is not installed (it comes with this gem)."]
       findings = []
       errors = []
-      problem = AdvisoryDb.update(bin, refresh: config["bundler_audit"]["update"], log: log)
+      failed = []
+      lockfiles = manifests.select { |m| m.kind == :gemfile_lock }
+      problem = AdvisoryDb.update(bin, refresh: config["bundler_audit"]["update"], log: log) # the Ruby CVEs are read from it too
+      return [[], problem, "none found"] if lockfiles.empty?
       return [[], problem] if problem && !AdvisoryDb.there?(AdvisoryDb.path)
 
       errors << problem if problem
       ignores = Array(config["bundler_audit"]["ignore"]).map(&:to_s)
-      manifests.select { |m| m.kind == :gemfile_lock }.each do |m|
+      lockfiles.each do |m|
         Dir.mktmpdir("exposure_audit_ba") do |dir|
           # Without BUNDLED WITH: RubyGems would activate that exact Bundler version (crash when it is not installed)
           # and an older Bundler refuses the file. The gem list is all bundler-audit needs.
@@ -217,6 +220,7 @@ module ExposureAudit
             data = JSON.parse(json.to_s)
           rescue JSON::ParserError
             errors << "bundler-audit on #{m.path} failed (exit #{st}): #{(err.empty? ? out : err).strip.lines.first.to_s.strip[0, 200]}"
+            failed << m.path
             next
           end
           Array(data["results"]).each do |r|
@@ -229,7 +233,8 @@ module ExposureAudit
         end
       end
       log&.call("bundler-audit: #{findings.size} advisories")
-      [findings, errors.empty? ? nil : errors.join("; ")]
+      # A note alone (an older list, an insecure source) does not mean that it did not run.
+      [findings, errors.empty? ? nil : errors.join("; "), "#{findings.size} advisories#{", but it failed on #{failed.join(', ')}" if failed.any?}"]
     end
 
     def bundler_audit_finding(r, lockfile)
@@ -238,10 +243,10 @@ module ExposureAudit
       ids = [adv["cve"] && "CVE-#{adv['cve']}", adv["ghsa"] && "GHSA-#{adv['ghsa']}", adv["osvdb"] && "OSVDB-#{adv['osvdb']}", adv["id"]].compact
       crit = adv["criticality"].to_s.upcase
       crit = "MODERATE" if crit == "MEDIUM"
-      score = adv["cvss_v3"] || adv["cvss_v2"]
+      score = adv["cvss_v3"] || adv["cvss_v2"] || AdvisoryDb.cvss_v4(adv["path"])
       Finding.new(
         id: ids.first, aliases: ids.drop(1), kind: :package, title: adv["title"].to_s, summary: adv["title"].to_s,
-        details: adv["description"].to_s[0, 1500], severity: crit.empty? ? (Cvss.rating(score&.to_f) || "UNRATED") : crit,
+        details: adv["description"].to_s[0, 1500], more: adv["description"].to_s[1500, 20_000], severity: crit.empty? ? (Cvss.rating(score&.to_f) || "UNRATED") : crit,
         score: score, published: adv["date"].to_s[0, 10], references: [adv["url"]].compact,
         affects: [{ package: gem["name"], version: gem["version"], ecosystem: "RubyGems", lockfile: lockfile, origin: :lockfile,
                     fixed_in: Array(adv["patched_versions"]) }],
@@ -425,7 +430,10 @@ module ExposureAudit
         ghsa = adv["github_advisory_id"] || adv["url"].to_s[%r{GHSA-[\w-]+}]
         found = Array(adv["findings"])
         installed = found.map { |x| x["version"] }.compact.uniq
-        installed = Array(versions[name]).map(&:version).uniq if installed.empty?
+        copies = if installed.empty? then npm_affected(versions[name], adv["vulnerable_versions"])
+                 else Array(versions[name]).select { |p| installed.include?(p.version) }
+                 end
+        installed = copies.map(&:version).uniq if installed.empty?
         Finding.new(
           id: ghsa || Array(adv["cves"]).first || "NPM-#{adv['id']}", kind: :package, title: adv["title"].to_s,
           summary: adv["title"].to_s, details: adv["overview"].to_s[0, 1500], severity: npm_severity(adv["severity"]),
@@ -433,7 +441,7 @@ module ExposureAudit
           affects: (installed.empty? ? [nil] : installed).map do |ver|
             { package: name, version: ver || adv["vulnerable_versions"], ecosystem: "npm", lockfile: manifest.path, origin: :lockfile,
               fixed_in: adv["patched_versions"].to_s.empty? || adv["patched_versions"] == "<0.0.0" ? [] : ["#{name} #{adv['patched_versions']}"],
-              dev: npm6_dev?(found, versions[name]) }
+              dev: npm6_dev?(found, copies.empty? ? versions[name] : copies) }
           end,
           found_by: ["npm-audit"]
         )
@@ -455,7 +463,8 @@ module ExposureAudit
         Array(v["via"]).select { |x| x.is_a?(Hash) }.map do |via|
           ghsa = via["url"].to_s[%r{GHSA-[\w-]+}]
           sev = npm_severity(via["severity"])
-          installed = Array(versions[name]).map(&:version).uniq
+          copies = npm_affected(versions[name], via["range"])
+          installed = copies.map(&:version).uniq
           Finding.new(
             id: ghsa || "NPM-#{via['source']}", kind: :package, title: via["title"].to_s, summary: via["title"].to_s,
             severity: sev, score: via.dig("cvss", "score"), vector: via.dig("cvss", "vectorString"),
@@ -464,12 +473,19 @@ module ExposureAudit
               { package: name, version: ver || v["range"], ecosystem: "npm", lockfile: manifest.path, origin: :lockfile,
                 fixed_in: v["fixAvailable"].is_a?(Hash) ? ["#{v['fixAvailable']['name']}@#{v['fixAvailable']['version']}"] : [],
                 npm_audit_fix: v["fixAvailable"] ? true : false, # npm knows a fix, but does not always say which version
-                dev: Array(versions[name]).all? { |p| p.dev == true } ? true : nil }
+                dev: copies.all? { |p| p.dev == true } ? true : nil }
             end,
             found_by: ["npm-audit"]
           )
         end
       end
+    end
+
+    # npm names the package, not which of its installed copies the advisory is about: the ones in its range. All of them
+    # when none is, as npm did find one.
+    def npm_affected(packages, range)
+      inside = Array(packages).reject { |p| NpmRange.outside?(range, p.version) }
+      inside.empty? ? Array(packages) : inside
     end
 
     # Full path of a command on PATH. On Windows, commands have extensions (npm.cmd, python.exe, py.exe),

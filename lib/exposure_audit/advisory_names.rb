@@ -8,6 +8,9 @@ module ExposureAudit
     NAME = /\A[A-Za-z_$][\w$]*(?:(?:::|\.|#)[A-Za-z_$][\w$]*)*[!?=]?\z/.freeze
     # `Foo::Bar` without backticks, with the method if one follows: `Foo::Bar#baz=`, `Foo::Bar#[]=`.
     CONSTANT = /\b([A-Z][a-zA-Z0-9]+(?:::[A-Z][a-zA-Z0-9]+)+)(?!\w)([.#](?:[a-z_]\w*[!?=]?|\[\]=?))?/.freeze
+    # A setting written with its value: `log_requests true`, `validate_entry_sizes = false`.
+    SETTING = /\A([a-z]\w*_\w*)(?:\s*[=:]\s*|\s+)(true|false|nil)\z/.freeze
+    REMEDY = /\A\W*(?:please\s+)?(?:set|turn|use|add|configure|disable|change)\b|\b(?:work-?arounds?|mitigat\w*|prevents?|protects?|avoids?|disabl\w+|fixe[sd]|safe)\b/i.freeze
     HEADING = /\A\s*(?:(\#{1,6})\s+(.+?)|\*\*([^*]+)\*\*:?)\s*\z/.freeze
     ADVICE = /\A\W*(?:(?:patch(?:es)?|fix(?:es)?|upgrades?)\s*(?:and|&|\/)\s*)?(?:work-?arounds?|mitigations?|recommend)/i.freeze
     CLEARED = /\A\W*(?:not affected|unaffected)/i.freeze
@@ -59,6 +62,18 @@ module ExposureAudit
           other |= names - clear - use
         end
         { all: all, advised: advised - other, unaffected: unaffected - titled }
+      end
+
+      # The settings that turn the flaw on, with the values that do: { "log_requests" => ["true"] } for "with `log_requests true`".
+      # Not those of a workaround ("Set `log_requests false`").
+      def settings(details)
+        out = {}
+        passages(details.to_s).each do |advice, code, text|
+          next if advice || code || text =~ CLEARED || text =~ REMEDY || text =~ UNAFFECTED
+
+          text.scan(/`([^`\n]{3,80})`/).flatten.each { |t| (m = SETTING.match(t.strip)) && out[m[1]] = (out[m[1]] || []) | [m[2]] }
+        end
+        out
       end
 
       def advised_in(sentence)

@@ -26,8 +26,9 @@ module ExposureAudit
     }.freeze
     # Libraries found without a lockfile: a scan finds them, OSV.dev says what is wrong with them.
     FOUND_LIBRARIES = %w[vendored_js bundled_js assets].freeze
-    # Scans that only add to another one, which counts by itself: a second opinion on the lockfiles, and details on findings.
-    EXTRA = %w[bundler_audit npm_audit exploits exposure].freeze
+    # Scans that only add to another one, which counts by itself: npm audit reads GitHub's list, which OSV.dev has too, and the others
+    # give details on findings. Not bundler_audit: the ruby-advisory-db often has an advisory before OSV.dev does.
+    EXTRA = %w[npm_audit exploits exposure].freeze
 
     def plan(result)
       rows = {}

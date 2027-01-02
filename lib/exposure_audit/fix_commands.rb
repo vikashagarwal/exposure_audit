@@ -161,6 +161,16 @@ module ExposureAudit
       answers.include?(nil) ? nil : false
     end
 
+    # Whether a version is surely not in the range. allows? leaves out pre-release parts, so for 2.0.0-beta.1 and
+    # `<2.0.0` or `<2.0.0-beta.3`, which name the same 2.0.0, its "no" proves nothing.
+    def outside?(range, version)
+      return false unless allows?(range, version) == false
+      return true unless "#{version} #{range}" =~ /\d-[0-9A-Za-z]/
+
+      mine = version[/\A\d+\.\d+\.\d+/]
+      range.scan(/\d+(?:\.\d+){0,2}/).none? { |n| (n.split(".") + %w[0 0]).first(3).join(".") == mine }
+    end
+
     def set_allows?(set, v)
       return true if set.empty? || set == "*"
 

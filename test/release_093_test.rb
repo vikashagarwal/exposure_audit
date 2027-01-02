@@ -214,10 +214,11 @@ class Release093Test < Minitest::Test
 
   def test_a_second_opinion_that_did_not_run_does_not_count
     files = app({ "rake" => "13.0.0" })
-    stub(E::Tools, :bundler_audit, [[], "bundler-audit is not installed"]) do
-      status, out = run_cli(files, "--only", "gems,bundler_audit", "--fail-on", "low", osv: [])
+    npm = files.merge("package.json" => "{}", "package-lock.json" => '{"lockfileVersion":3,"packages":{"node_modules/a":{"version":"1.0.0"}}}')
+    stub(E::Tools, :npm_audit, [[], "npm is not installed"]) do
+      status, out = run_cli(npm, "--only", "gems,npm,npm_audit", "--fail-on", "low", osv: [])
       assert_equal 0, status, out
-      assert_includes out, "Not checked: bundler_audit"
+      assert_includes out, "Not checked: npm_audit"
     end
     stub(E::Tools, :brakeman, [[], "Brakeman is not installed"]) do
       assert_equal 2, run_cli(files, "--only", "gems,brakeman", "--fail-on", "low", osv: []).first

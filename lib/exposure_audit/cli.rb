@@ -169,8 +169,18 @@ module ExposureAudit
       def failing(result, config)
         return [] if config.fail_on == "none"
 
-        limit = SEVERITY_ORDER.fetch(config.fail_on.upcase, 4)
-        result.open_findings.select { |f| f.severity_rank <= limit }
+        result.open_findings.select { |f| f.counts_at?(config.fail_on) }
+      end
+
+      # What fail_on leaves out because nobody has rated it yet, which is not the same as harmless.
+      def unrated_line(result, config)
+        return nil if config.nil? || config.fail_on == "none"
+
+        n = result.open_findings.count { |f| f.severity == "UNRATED" && !f.counts_at?(config.fail_on) }
+        return nil if n.zero?
+
+        "#{n} open finding#{n == 1 ? ' has' : 's have'} no severity yet, so fail_on: #{config.fail_on} does not count #{n == 1 ? 'it' : 'them'}: " \
+          "read #{n == 1 ? 'it' : 'them'} in the report. fail_on: low counts every open finding."
       end
 
       def run_summary(result, o)
@@ -187,7 +197,7 @@ module ExposureAudit
         e = c[:by_exposure]
         @out.puts "exposure_audit #{VERSION} — #{result.project} (#{result.source_label})"
         @out.puts "  #{c[:packages]} packages in #{result.manifests.size} sources; scans: #{result.scans.keys.join(', ')}"
-        @out.puts "  Open findings: #{c[:total]} (critical #{s['CRITICAL']}, high #{s['HIGH']}, moderate #{s['MODERATE']}, low #{s['LOW']})" \
+        @out.puts "  Open findings: #{c[:total]} (critical #{s['CRITICAL']}, high #{s['HIGH']}, moderate #{s['MODERATE']}, low #{s['LOW']}#{", unrated #{s['UNRATED']}" if s['UNRATED'].positive?})" \
                   "#{c[:ignored].positive? ? ", #{c[:ignored]} ignored" : ''}"
         @out.puts "  #{EXPOSURE_LABEL['Yes']}: #{e['Yes']} · #{EXPOSURE_LABEL['Likely']}: #{e['Likely']} · " \
                   "#{EXPOSURE_LABEL['Needs review']}: #{e['Needs review']} · #{EXPOSURE_LABEL['Unlikely']}: #{e['Unlikely']}"
@@ -218,6 +228,8 @@ module ExposureAudit
           @out.puts "    #{hint}" if hint
         end
         if config
+          line = unrated_line(result, config)
+          @out.puts "  #{line}" if line
           gaps = Remediation.gaps(result, config)
           @out.puts "  Not checked: #{gaps.map { |g| "#{g[:scan]} (#{g[:detail]})" }.join(', ')}" unless gaps.empty?
           plan = Remediation.plan(result)

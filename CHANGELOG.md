@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+Fixes only. **A check with `fail_on` could pass although there was something to fail on.** And some "Really exposed" verdicts had no real reason, so the counts, the badge and the VEX can change. The findings are the same, but some list fewer affected versions, and some that had no severity now have one.
+
+Fixed:
+
+- **Findings without a severity never failed a check.** A project with seven new Puma and Crass advisories passed `--fail-on low`, because nobody had rated them where the gem looked. `fail_on: low` now counts unrated findings too. A higher level does not, but the summary says how many it left out. The command line, `report.md` and the job summary now give their number.
+- **Fewer findings are unrated.** Newer advisories in the ruby-advisory-db often have only a CVSS 4.0 score, which bundler-audit does not pass on. The gem reads it from the list itself. On four public Rails apps, unrated findings went from 86 to 21.
+- **`fail_on` passed when the ruby-advisory-db could not be downloaded.** New Ruby advisories are often there before OSV.dev has them. With no list at all, or when bundler-audit fails on a `Gemfile.lock`, the run now exits with status 2 and names `bundler_audit`. When only the update fails, the older copy counts as checked, with a note, as before.
+- **"Really exposed" only because Rails loads the gem at boot.** When an advisory names no code and the app's code never names the gem, the verdict is now "Probably exposed". Puma, Rack, Rails and others that work on every request stay as they were. Either way the reason now says that the advisory names no code, so you know to read it.
+- **Settings count with their value.** An advisory on `log_requests true` made every app on Puma "Really exposed". Now the app is, when its code turns that setting on, and the line is shown. Settings that an advisory gives as a workaround are left out.
+- **npm audit findings listed installed versions that the advisory does not affect.** With two copies of a package in `package-lock.json`, one affected, both were reported. Now only the copies in the advisory's range are, and "development only" is judged by those. When the range cannot be read, or a pre-release sits right at its edge, the copy stays listed.
+- **`File.read` was taken for `Zip::File#read`** in a file that also uses rubyzip, and shown as proof. A call on one of Ruby's own classes no longer counts for a library's class of the same name.
+
+Run time: about 0.4 seconds more on a very large app, for looking up whether its code names a gem.
+
+For CI: a job with `fail-on: low` can now fail on unrated findings, and any `fail-on` job with status 2 when the Ruby advisories cannot be downloaded: run it again, or use `--skip bundler_audit`.
+
 ## 0.9.5 (2027-01-02)
 
 Why 0.9.5: one fix, to the version that Fix first suggests for npm packages. The findings, their severities, the verdicts and what fails a run are the same.

@@ -195,10 +195,10 @@ module ExposureAudit
       c = @counts
       md = +"# Exposure audit — #{File.basename(@r.project)}\n\n"
       md << "Checked #{@r.source_label} on #{@r.finished_at.strftime('%d %b %Y %H:%M')} with exposure_audit #{VERSION}.\n\n"
-      md << "| Open findings | Critical | High | Moderate | Low | Really exposed (Yes) | Likely | Packages checked | Ignored |\n"
-      md << "|---|---|---|---|---|---|---|---|---|\n"
+      md << "| Open findings | Critical | High | Moderate | Low | Unrated | Really exposed (Yes) | Likely | Packages checked | Ignored |\n"
+      md << "|---|---|---|---|---|---|---|---|---|---|\n"
       s = c[:by_severity]
-      md << "| #{c[:total]} | #{s['CRITICAL']} | #{s['HIGH']} | #{s['MODERATE']} | #{s['LOW']} | #{c[:by_exposure]['Yes']} | #{c[:by_exposure]['Likely']} | #{c[:packages]} | #{c[:ignored]} |\n\n"
+      md << "| #{c[:total]} | #{s['CRITICAL']} | #{s['HIGH']} | #{s['MODERATE']} | #{s['LOW']} | #{s['UNRATED']} | #{c[:by_exposure]['Yes']} | #{c[:by_exposure]['Likely']} | #{c[:packages]} | #{c[:ignored]} |\n\n"
       md << "**Malicious packages: #{c[:malicious]}** — remove them and treat the machines that installed them as compromised.\n\n" if c[:malicious].positive?
       md << "**Known exploited (CISA KEV): #{c[:known_exploited]}** — attackers are using these now: fix them first.\n\n" if c[:known_exploited].positive?
       unless gaps.empty?
@@ -288,7 +288,7 @@ module ExposureAudit
       e = c[:by_exposure]
       md = +"## Exposure audit\n\n"
       md << "**#{e['Yes']} really exposed** · #{e['Likely']} probably exposed · #{e['Needs review']} to review · #{e['Unlikely']} installed only, safe\n\n"
-      md << "#{c[:total]} open findings: #{s['CRITICAL']} critical, #{s['HIGH']} high, #{s['MODERATE']} moderate, #{s['LOW']} low#{c[:ignored].positive? ? " (#{c[:ignored]} ignored)" : ''}. " \
+      md << "#{c[:total]} open findings: #{s['CRITICAL']} critical, #{s['HIGH']} high, #{s['MODERATE']} moderate, #{s['LOW']} low#{", #{s['UNRATED']} unrated" if s['UNRATED'].positive?}#{c[:ignored].positive? ? " (#{c[:ignored]} ignored)" : ''}. " \
             "#{c[:packages]} packages checked.\n\n"
       md << "🔴 **#{c[:malicious]} malicious package#{c[:malicious] == 1 ? '' : 's'}:** remove, and rotate the secrets of every machine that installed it.\n\n" if c[:malicious].positive?
       md << "🔴 **#{c[:known_exploited]} known exploited** (CISA KEV): fix first.\n\n" if c[:known_exploited].positive?
@@ -471,8 +471,7 @@ module ExposureAudit
       end
 
       def added_text(added)
-        limit = SEVERITY_ORDER.fetch(@config.fail_on.upcase, -1)
-        failing = @config.fail_on == "none" ? 0 : added.count { |f| f.severity_rank <= limit }
+        failing = added.count { |f| f.counts_at?(@config.fail_on) }
         return "This change adds #{added.size == 1 ? 'it' : 'them'}." if failing.zero?
 
         "#{failing == added.size ? (added.size == 1 ? 'It' : 'They') : failing} fail#{failing == 1 ? 's' : ''} the run (#{@config.fail_on} severity or above)."
@@ -634,7 +633,7 @@ module ExposureAudit
       <div class="cards">
         <div class="card wide"><div class="k">Open findings</div><div class="v"><%= c[:total] %></div>
           <% if c[:total].positive? -%><div class="bar" title="Critical <%= s['CRITICAL'] %> · High <%= s['HIGH'] %> · Moderate <%= s['MODERATE'] %> · Low <%= s['LOW'] %> · Unrated <%= s['UNRATED'] %>"><% { "CRITICAL" => "crit", "HIGH" => "high", "MODERATE" => "mod", "LOW" => "low", "UNRATED" => "unr" }.each do |k, v| %><% if s[k].positive? %><span style="width:<%= (100.0 * s[k] / c[:total]).round(2) %>%;background:var(--<%= v %>)"></span><% end %><% end %></div><% end -%>
-          <div class="s">Critical <%= s["CRITICAL"] %> · High <%= s["HIGH"] %> · Moderate <%= s["MODERATE"] %> · Low <%= s["LOW"] %></div></div>
+          <div class="s">Critical <%= s["CRITICAL"] %> · High <%= s["HIGH"] %> · Moderate <%= s["MODERATE"] %> · Low <%= s["LOW"] %><% if s["UNRATED"].positive? %> · Unrated <%= s["UNRATED"] %><% end %></div></div>
         <% if c[:malicious].positive? -%><div class="card"><div class="k">Malicious packages</div><div class="v" style="color:var(--t-crit)"><%= c[:malicious] %></div><div class="s">remove; treat installers as compromised</div></div><% end -%>
         <div class="card<%= c[:known_exploited].zero? ? ' zero' : '' %>"><div class="k">Known exploited</div><div class="v" style="color:var(--t-crit)"><%= c[:known_exploited] %></div><div class="s">on CISA's KEV list: fix first</div></div>
         <div class="card<%= c[:by_exposure]['Yes'].zero? ? ' zero' : '' %>"><div class="k">Really exposed</div><div class="v" style="color:var(--high)"><%= c[:by_exposure]["Yes"] %></div><div class="s">the app loads or uses it, and it ships</div></div>

@@ -12,7 +12,7 @@ module ExposureAudit
   }.freeze
   EXPOSURE_MEANING = {
     "Yes" => "The app's own code uses the vulnerable package (or the code the advisory names) and it ships.",
-    "Likely" => "The package ships with the app, but no use of the vulnerable part was found in the app's own code (it comes in underneath another package, or the part the advisory names is not called). Not proof that it is safe.",
+    "Likely" => "The package ships with the app, but no use of the vulnerable part was found in the app's own code (it comes in underneath another package, the app's code never names it, or the part the advisory names is not called). Not proof that it is safe.",
     "Needs review" => "Cannot be told from the code: depends on how it is configured or deployed.",
     "Unlikely" => "The package is installed but only development, test or build tooling uses it: the running app is not exposed."
   }.freeze
@@ -27,6 +27,8 @@ module ExposureAudit
     ATTRS = %i[id aliases kind title summary details severity score vector published modified references
                affects found_by exposure ignored eol location confidence first_seen is_new recent kev epss in_base].freeze
     attr_accessor(*ATTRS)
+    # What `details` cuts off, read for the verdict only and not written to the reports.
+    attr_accessor :more
 
     def initialize(**kw)
       kw.each { |k, v| public_send("#{k}=", v) }
@@ -47,6 +49,12 @@ module ExposureAudit
 
     def severity_rank
       SEVERITY_ORDER.fetch(severity.to_s.upcase, 4)
+    end
+
+    # Whether it is at this fail_on level or above. "low" is the lowest level, so it takes in what has no rating yet.
+    def counts_at?(level)
+      limit = SEVERITY_ORDER[level.to_s.upcase]
+      limit ? severity_rank <= limit || limit == SEVERITY_ORDER["LOW"] : false
     end
 
     def exposure_rank
@@ -77,6 +85,7 @@ module ExposureAudit
       end
       self.summary = other.summary if summary.to_s.empty?
       self.details = other.details if details.to_s.empty?
+      self.more = other.more if more.to_s.empty?
       self.published ||= other.published
       self.kev ||= other.kev
       self.epss ||= other.epss

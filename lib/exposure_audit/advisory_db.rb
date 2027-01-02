@@ -43,6 +43,14 @@ module ExposureAudit
       []
     end
 
+    # The CVSS 4.0 score in an advisory's file: bundler-audit leaves it out of its answer, and newer advisories often have no other.
+    def cvss_v4(file)
+      score = File.binread(file.to_s)[/^cvss_v4:\s*["']?(\d+(?:\.\d+)?)/, 1]
+      score && score.to_f
+    rescue SystemCallError
+      nil
+    end
+
     # { "CVE-2025-58767" => [".../gems/rexml/CVE-2025-58767.yml"] }, read once per list.
     def index
       dir = path

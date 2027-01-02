@@ -70,6 +70,9 @@ module ExposureAudit
     # Gems whose `require` name is not the gem's own name.
     REQUIRE_AS = { "rubyzip" => "zip", "pdf-reader" => "pdf/reader", "ruby-saml" => "onelogin/ruby-saml", "ruby-openid" => "openid" }.freeze
 
+    # Gems whose code has another name than the gem.
+    CALLED = { "psych" => "yaml", "bcrypt" => "has_secure_password" }.freeze
+
     def initialize(source, manifests)
       @source = source
       @manifests = manifests
@@ -99,7 +102,8 @@ module ExposureAudit
         names = usable_names(some, finding)
         return names.first(8) if names.any?
       end
-      []
+      # A long advisory names the setting that turns the flaw on further down. Only that: other names there are often internal ones.
+      usable_names(AdvisoryNames.settings("#{finding.details}#{finding.more}").keys, finding).first(8)
     end
 
     # Only the names that belong to the vulnerable package itself.
@@ -204,7 +208,7 @@ module ExposureAudit
         symbols = named_symbols(finding)
         off = devise_modules_off(finding)
         return devise_verdict(base, off, symbols) if off.any?
-        return base if symbols.empty?
+        return no_names(base, finding) if symbols.empty?
         return python_code_check(finding, base, symbols) if python_only?(finding)
 
         ruby = finding.affects.any? { |a| a[:ecosystem] == "RubyGems" }
@@ -259,6 +263,38 @@ module ExposureAudit
         named_verdict(base, symbols, hits, finding)
       end
 
+      # Nothing to search for: the verdict says how the package is loaded, not that the flaw can be reached. A gem that is
+      # only loaded at boot, and that the app's own code never names, is not "used by the app's own code".
+      def no_names(base, finding)
+        gems = finding.affects.select { |a| a[:ecosystem] == "RubyGems" && a[:origin] == :lockfile }
+        every = gems.any? { |a| EVERY_REQUEST.include?(a[:package]) }
+        note = "The advisory names no code to look for in the app#{', and this gem works on every request' if every}, so read in it what the flaw needs."
+        if !every && base[:verdict] == "Yes" && gems.size == finding.affects.size && gems.none? { |a| app_names_gem?(a) }
+          base = base.merge(verdict: "Likely")
+          note = "The app's own code never names the gem. #{note}"
+        end
+        base.merge(reason: "#{base[:reason]} #{note}".strip)
+      end
+
+      # Whether the app's own code has the gem's name in any form: `CarrierWave`, `:dalli_store`, `require "zip"`, `ransackable_attributes`.
+      def app_names_gem?(affect)
+        @app_names_gem ||= {}
+        dir = File.dirname(affect[:lockfile].to_s)
+        key = [dir, affect[:package]]
+        return @app_names_gem[key] if @app_names_gem.key?(key)
+
+        names = [affect[:package].sub(/\Aruby[-_]|[-_]ruby\z|[-_]rails\z/, "").sub(/\Aaws-sdk-.*/, "aws"), REQUIRE_AS[affect[:package]], CALLED[affect[:package]]].compact.uniq
+        any = names.map { |n| n.split(%r{[-_/]}).map { |w| w.gsub(/[a-z]/i) { |c| "[#{c.upcase}#{c.downcase}]" } }.join("[-_:/]*") }
+        # A short name (`Oj`) is part of many words, so it must stand alone. git finds the plain name much faster than the whole rule.
+        whole = "(^|[^A-Za-z0-9])(#{any.zip(names).map { |x, n| n.length < 4 ? "#{x}([^A-Za-z0-9]|$)" : x }.join('|')})"
+        # config first: most gems are set up there, and it is small.
+        @app_names_gem[key] = [%w[config], CODE_DIRS_RUBY - %w[config]].any? do |some|
+          dirs = some.map { |d| dir == "." ? d : File.join(dir, d) }
+          @source.grep_within("(#{any.join('|')})", whole, dirs: dirs, globs: %w[*.rb *.erb *.haml *.slim *.rake], limit: nil, exclude: SKIP_FOR_NAMED)
+                 .any? { |path, _, text| path !~ LIBRARY_FILE && path !~ TOOLING_DIR && path !~ NOT_PRODUCTION && text !~ COMMENT_LINE }
+        end
+      end
+
       # The modules of Devise an advisory is about, when the app turns on none of them. The views that Devise generates
       # and the schema name `unconfirmed_email` in any app, so those names prove nothing without `:confirmable`.
       def devise_modules_off(finding)
@@ -297,6 +333,12 @@ module ExposureAudit
           before = text.split(/(?<=\.)#{Regexp.escape(sym.split('#').last.chomp('='))}\b/)
           return before.size > 1 && before[0..-2].all? { |b| b =~ CONTROLLER_OBJECT }
         end
+        # `log_requests false` in the app, when the advisory is about `log_requests true`.
+        if sym !~ /::|\./
+          about = Array(AdvisoryNames.settings("#{finding.details}#{finding.more}")[sym])
+          set = text[/\b#{Regexp.escape(sym)}(?:\s*[=:(]\s*|\s+)(true|false|nil)\b/, 1]
+          return true if set && about.any? && !about.include?(set)
+        end
         return false unless sym =~ /::[A-Z]\w*\z/ && text.include?(sym)
         return true if text =~ /\A\s*[\[(]?\s*(::)?[A-Z][\w:]*\s*(,\s*(::)?[A-Z][\w:]*\s*)+,?\s*[\])]?\s*\z/
 
@@ -315,7 +357,8 @@ module ExposureAudit
         return true if meth.nil? || distinctive?(meth) || text.include?(receiver) || text.include?("&:#{meth}")
 
         object = text[/(\w+)[?!]?&?\.#{Regexp.escape(meth.chomp('='))}(?!\w)/, 1]
-        return false unless object
+        # `File.read` is a call on Ruby's own class, not on a `Zip::File`.
+        return false if object.nil? || object =~ /\A[A-Z]/
 
         kind = receiver.split("::").last.downcase
         return true if object.downcase.split("_").any? { |w| w.size > 2 && (kind.start_with?(w) || w.start_with?(kind) || w[0, 4] == kind[0, 4]) }
@@ -359,7 +402,8 @@ module ExposureAudit
           return @names_library[key] if @names_library.key?(key)
 
           text = code_of(path)
-          @names_library[key] = roots.any? { |r| text =~ /\b#{Regexp.escape(r)}\b/i }
+          # `config/puma.rb` is Puma's own file, though nothing in it says so.
+          @names_library[key] = roots.any? { |r| text =~ /\b#{Regexp.escape(r)}\b/i || File.basename(path, ".rb").downcase == r.downcase }
         else
           return true unless finding.affects.all? { |a| a[:origin] == :lockfile }
 

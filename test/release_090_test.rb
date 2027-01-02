@@ -59,7 +59,7 @@ class Release090Test < Minitest::Test
     app = { "app/models/a.rb" => "File.join(a, b)\nURI.parse(x)\nputs 'https://example.com'\nNokogiri::HTML5(x)\nJSON.parse(y)\n" }
     v = ruby_verdict("imgkit", "Uses `File.join` and `URI.parse` on input from `example.com`, then `Nokogiri::HTML5`, as `JSON.parse` does.",
                      app, others: ["nokogiri"])
-    assert_equal "Yes", v[:verdict]
+    assert_equal "Likely", v[:verdict]
     assert_nil v[:named], "none of these names belongs to the gem: #{v[:reason]}"
     refute_match(/own code uses/, v[:reason])
   end
