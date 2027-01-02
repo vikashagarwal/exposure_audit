@@ -18,6 +18,7 @@ class Release096Test < Minitest::Test
     FileUtils.mkdir_p(File.join(@db, "gems"))
     @env = ENV["BUNDLER_AUDIT_DB"]
     ENV["BUNDLER_AUDIT_DB"] = @db # never the list on this machine
+    ExposureAudit::AdvisoryDb.instance_variable_set(:@index, nil) # old Rubies can give two tests the same folder name
   end
 
   def teardown
