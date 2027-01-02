@@ -6,7 +6,7 @@ require "fileutils"
 require "stringio"
 require "json"
 
-# What comes after 0.9.5: unrated findings, the ruby-advisory-db out of reach, and two verdicts.
+# What 0.9.6 corrects: unrated findings, the ruby-advisory-db out of reach, and two verdicts.
 class Release096Test < Minitest::Test
   E = ExposureAudit
   # The text before it is longer than what a report keeps of an advisory.

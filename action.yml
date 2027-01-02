@@ -9,7 +9,7 @@ inputs:
     description: Folder to scan, inside the repository
     default: "."
   fail-on:
-    description: "Fail the job at or above this severity: none, low, moderate, high or critical"
+    description: "Fail the job at or above this severity: none, low (also findings without a severity), moderate, high or critical"
     default: none
   new-only:
     description: On pull requests, let fail-on count only findings the base branch does not have

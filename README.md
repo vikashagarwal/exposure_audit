@@ -30,7 +30,7 @@ Why it exists: [AI is making vulnerabilities arrive faster](https://www.linkedin
 
 ```
 $ exposure_audit
-exposure_audit 0.9.5 — /srv/shop (working tree on main (4f2c9a1d0be), with uncommitted changes)
+exposure_audit 0.9.6 — /srv/shop (working tree on main (4f2c9a1d0be), with uncommitted changes)
   1842 packages in 7 sources; scans: vendored_js, bundled_js, assets, osv, bundler_audit, npm_audit, runtimes, services, brakeman, gem_diff, exploits, exposure
   Open findings: 11 (critical 0, high 0, moderate 10, low 1)
   Really exposed: 3 · Probably exposed: 4 · Needs review: 2 · Installed only, safe: 2
@@ -100,6 +100,12 @@ exposure_audit 0.9.5 — /srv/shop (working tree on main (4f2c9a1d0be), with unc
    ```
 
 ## New in 0.9
+
+**0.9.6: `fail_on` no longer misses findings without a severity, or a list of Ruby advisories it could not download.** `fail_on: low`
+now counts unrated findings, and a higher level says how many it left out. Far fewer are unrated, as the gem reads the newer CVSS 4.0
+scores. Without any list of Ruby advisories the run exits with [status 2](#usage). "Really exposed" needs more than a gem that Rails
+loads at boot, and npm audit findings list only the installed copies that are affected. A CI job can fail where it passed before:
+[what to do then](CHANGELOG.md#096-2027-01-02).
 
 **0.9.5: Fix first no longer suggests an npm version that npm marks as deprecated.** For lodash 4.17.20 it gave 4.18.0, the
 lowest version that fixes its advisories and, in npm's words, a "Bad release". It now gives 4.18.1 and says why. This asks
@@ -729,7 +735,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: audit
-        uses: vikashagarwal/exposure_audit@v0.9.5
+        uses: vikashagarwal/exposure_audit@v0.9.6
         with:
           fail-on: high
           comment: true
@@ -746,7 +752,7 @@ finding at or above `fail-on` counts.
 | Input | Default | Meaning |
 |---|---|---|
 | `path` | `.` | folder to scan |
-| `fail-on` | `none` | fail the job at or above this severity, and when a scan that looks for findings could not run ([exit status 2](#usage)) |
+| `fail-on` | `none` | fail the job at or above this severity (`low` also counts findings without one), and when a scan that looks for findings could not run ([exit status 2](#usage)) |
 | `new-only` | `true` | on pull requests, count only what the base does not have |
 | `base` | the pull request's base | git ref to compare with |
 | `brakeman` | `true` | check the app's own code too. Brakeman is installed from rubygems.org for the run and has [its own license](#third-party-licenses) |
@@ -758,7 +764,7 @@ finding at or above `fail-on` counts.
 
 Outputs: `report` (the folder), `sarif`, `open`, `really-exposed` and `new`. It runs on Linux runners and builds its
 image from the version you name, so pinning it to a commit pins everything of ours it runs:
-`vikashagarwal/exposure_audit@<commit> # v0.9.5`.
+`vikashagarwal/exposure_audit@<commit> # v0.9.6`.
 
 To list the findings under the repository's **Security** tab (free for public repositories), add
 `security-events: write` to `permissions` and this step:
@@ -830,7 +836,7 @@ git, npm and pip, for amd64 and arm64. It leaves out **Brakeman**, whose license
 own code is not checked. To add it, if its license suits you:
 
 ```dockerfile
-FROM ghcr.io/vikashagarwal/exposure_audit:0.9.5
+FROM ghcr.io/vikashagarwal/exposure_audit:0.9.6
 RUN gem install --no-document brakeman -v "< 10"
 ```
 

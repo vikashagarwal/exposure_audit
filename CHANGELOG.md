@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.9.6 (2027-01-02)
 
-Fixes only. **A check with `fail_on` could pass although there was something to fail on.** And some "Really exposed" verdicts had no real reason, so the counts, the badge and the VEX can change. The findings are the same, but some list fewer affected versions, and some that had no severity now have one.
+Why 0.9.6: fixes only. **A check with `fail_on` could pass although there was something to fail on.** And some "Really exposed" verdicts had no real reason, so the counts, the badge and the VEX can change. The findings are the same, but some list fewer affected versions, and some that had no severity now have one.
 
 Fixed:
 
@@ -16,7 +16,10 @@ Fixed:
 
 Run time: about 0.4 seconds more on a very large app, for looking up whether its code names a gem.
 
-For CI: a job with `fail-on: low` can now fail on unrated findings, and any `fail-on` job with status 2 when the Ruby advisories cannot be downloaded: run it again, or use `--skip bundler_audit`.
+Upgrade: `gem update exposure_audit`; `~> 0.9.0` in the Gemfile takes it with `bundle update exposure_audit`. GitHub Action: `vikashagarwal/exposure_audit@v0.9.6`. A CI job with `fail-on` can now fail where it passed before:
+
+- With status 1, on findings that had no severity: with `fail-on: low` all of them, with a higher level those that have a CVSS 4.0 score at or above it. Fix them, or list the ones that do not apply to the app under `ignore` in `.exposure_audit.yml`, with the reason.
+- With status 2, when there is no list of Ruby advisories and it cannot be downloaded, or bundler-audit cannot read a `Gemfile.lock`. Run the job again, or turn that scan off with `--skip bundler_audit`.
 
 ## 0.9.5 (2027-01-02)
 

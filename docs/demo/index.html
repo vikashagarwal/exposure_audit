@@ -82,7 +82,7 @@
 <header class="top"><div class="wrap">
   <div class="theme" role="group" aria-label="Theme"><button data-theme="light">Light</button><button data-theme="dark">Dark</button></div>
   <h1>Exposure audit — bookshop</h1>
-  <div class="meta">Checked working tree on main (8ad8334ada9, with uncommitted changes) · 02 Jan 2027 06:49 · took 7 s · exposure_audit 0.9.5 · config /srv/bookshop/.exposure_audit.yml</div>
+  <div class="meta">Checked working tree on main (7f7f6c96288, with uncommitted changes) · 02 Jan 2027 08:39 · took 11 s · exposure_audit 0.9.6 · config /srv/bookshop/.exposure_audit.yml</div>
               <div class="banner red"><a class="banner-link" href="#findings" onclick="return showFiltered('kev')">⚠ 2 findings are on CISA's Known Exploited list →</a> <small>Attackers are using them now: fix these first.</small></div>
           <div class="banner red"><a class="banner-link" href="#gem-updates">⚠ 1 gem update looks risky: rails-bookshop-invoice-pdf →</a> <small>Check before installing.</small></div>
     </div></header>
@@ -124,42 +124,42 @@
   <td class="mono"><div class="where">package-lock.json<div class="muted">direct dependency</div></div></td>
   <td><span class="sev" style="background:#C0392B">HIGH</span></td>
   <td><span class="chip" title="Chance of exploitation in the next 30 days (FIRST EPSS)">EPSS 20.6%</span></td>
-  <td><div class="exp"><strong style="color:#C0392B">Really exposed</strong><div class="muted small">Imported by the app&#39;s JavaScript (project root).</div><div class="mono small">app/javascript/application.js:1<br>app/javascript/application.js:4</div></div></td>
+  <td><div class="exp"><strong style="color:#C0392B">Really exposed</strong><div class="muted small">Imported by the app&#39;s JavaScript (project root). The advisory names no code to look for in the app, so read in it what the flaw needs.</div><div class="mono small">app/javascript/application.js:1<br>app/javascript/application.js:4</div></div></td>
   <td><a class="chip" href="#f-CVE-2021-23337">CVE-2021-23337</a><a class="chip" href="#f-CVE-2026-4800">CVE-2026-4800</a><a class="chip" href="#f-CVE-2020-28500">CVE-2020-28500</a><a class="chip" href="#f-CVE-2025-13465">CVE-2025-13465</a></td></tr>
   <tr><td class="muted">2</td><td><div class="act"><strong>Upgrade to 5.4</strong><div class="muted small">In services/recommend/requirements.txt, change it to PyYAML==5.4.</div></div></td>
   <td class="mono">PyYAML 5.3.1</td>
   <td class="mono"><div class="where">services/recommend/requirements.txt<div class="muted">direct dependency</div></div></td>
   <td><span class="sev" style="background:#8E0B0B">CRITICAL</span></td>
   <td><span class="chip" title="Chance of exploitation in the next 30 days (FIRST EPSS)">EPSS 6.2%</span></td>
-  <td><div class="exp"><strong style="color:#C0392B">Really exposed</strong><div class="muted small">Imported by the project&#39;s Python code.</div><div class="mono small">services/recommend/recommend.py:2</div></div></td>
+  <td><div class="exp"><strong style="color:#C0392B">Really exposed</strong><div class="muted small">Imported by the project&#39;s Python code. The advisory names no code to look for in the app, so read in it what the flaw needs.</div><div class="mono small">services/recommend/recommend.py:2</div></div></td>
   <td><a class="chip" href="#f-CVE-2020-14343">CVE-2020-14343</a></td></tr>
   <tr><td class="muted">3</td><td><div class="act"><strong>Upgrade to 1.22.0 (fixes all 2)</strong><code class="cmd">npm install axios@1.22.0</code></div></td>
   <td class="mono">axios 1.20.0</td>
   <td class="mono"><div class="where">package-lock.json<div class="muted">direct dependency</div></div></td>
   <td><span class="sev" style="background:#C0392B">HIGH</span></td>
   <td><span class="chip" title="Chance of exploitation in the next 30 days (FIRST EPSS)">EPSS 0.9%</span></td>
-  <td><div class="exp"><strong style="color:#C0392B">Really exposed</strong><div class="muted small">Imported by the app&#39;s JavaScript (project root).</div><div class="mono small">app/javascript/application.js:2</div></div></td>
+  <td><div class="exp"><strong style="color:#C0392B">Really exposed</strong><div class="muted small">Imported by the app&#39;s JavaScript (project root). The advisory names no code to look for in the app, so read in it what the flaw needs.</div><div class="mono small">app/javascript/application.js:2</div></div></td>
   <td><a class="chip" href="#f-CVE-2026-139876">CVE-2026-139876</a><a class="chip" href="#f-CVE-2026-144616">CVE-2026-144616</a></td></tr>
   <tr><td class="muted">4</td><td><div class="act"><strong>Upgrade to 4.3.1 (npm marks it as deprecated, with no newer 4.x to take instead)</strong><div class="muted small">Change the version in the URL to 4.3.1, and its integrity hash if it has one.</div></div></td>
   <td class="mono">bootstrap 4.1.3</td>
   <td class="mono"><div class="where">app/views/layouts/application.html.erb<div class="muted">direct dependency</div></div></td>
   <td><span class="sev" style="background:#B9770E">MODERATE</span></td>
   <td><span class="chip" title="Chance of exploitation in the next 30 days (FIRST EPSS)">EPSS 16.4%</span></td>
-  <td><div class="exp"><strong style="color:#C0392B">Really exposed</strong><div class="muted small">The app loads bootstrap 4.1.3 straight from a CDN (app/views/layouts/application.html.erb:5, app/views/layouts/application.html.erb:6).</div><div class="mono small">app/views/layouts/application.html.erb:5<br>app/views/layouts/application.html.erb:6</div></div></td>
+  <td><div class="exp"><strong style="color:#C0392B">Really exposed</strong><div class="muted small">The app loads bootstrap 4.1.3 straight from a CDN (app/views/layouts/application.html.erb:5, app/views/layouts/application.html.erb:6). The advisory names no co…</div><div class="mono small">app/views/layouts/application.html.erb:5<br>app/views/layouts/application.html.erb:6</div></div></td>
   <td><a class="chip" href="#f-CVE-2019-8331">CVE-2019-8331</a></td></tr>
   <tr><td class="muted">5</td><td><div class="act"><strong>Upgrade to 3.5.1</strong><code class="cmd">bundle update redcarpet --conservative</code><div class="muted small">The Gemfile allows only redcarpet = 3.5.0: change that to allow 3.5.1 first.</div></div></td>
   <td class="mono">redcarpet 3.5.0</td>
   <td class="mono"><div class="where">Gemfile.lock<div class="muted">direct dependency</div></div></td>
   <td><span class="sev" style="background:#B9770E">MODERATE</span></td>
   <td><span class="chip" title="Chance of exploitation in the next 30 days (FIRST EPSS)">EPSS 1.6%</span></td>
-  <td><div class="exp"><strong style="color:#C0392B">Really exposed</strong><div class="muted small">In the Gemfile&#39;s runtime groups, so Bundler.require loads it when the app boots.</div></div></td>
+  <td><div class="exp"><strong style="color:#C0392B">Really exposed</strong><div class="muted small">In the Gemfile&#39;s runtime groups, so Bundler.require loads it when the app boots. The advisory names no code to look for in the app, so read in it what the flaw …</div></div></td>
   <td><a class="chip" href="#f-CVE-2020-26298">CVE-2020-26298</a></td></tr>
   <tr><td class="muted">6</td><td><div class="act"><strong>Upgrade to 2.33.0 (fixes all 2)</strong><div class="muted small">In services/recommend/requirements.txt, change it to requests==2.33.0.</div></div></td>
   <td class="mono">requests 2.32.3</td>
   <td class="mono"><div class="where">services/recommend/requirements.txt<div class="muted">direct dependency</div></div></td>
   <td><span class="sev" style="background:#B9770E">MODERATE</span></td>
   <td><span class="chip" title="Chance of exploitation in the next 30 days (FIRST EPSS)">EPSS 1.0%</span></td>
-  <td><div class="exp"><strong style="color:#C0392B">Really exposed</strong><div class="muted small">Imported by the project&#39;s Python code.</div><div class="mono small">services/recommend/recommend.py:1</div></div></td>
+  <td><div class="exp"><strong style="color:#C0392B">Really exposed</strong><div class="muted small">Imported by the project&#39;s Python code. The advisory names no code to look for in the app, so read in it what the flaw needs.</div><div class="mono small">services/recommend/recommend.py:1</div></div></td>
   <td><a class="chip" href="#f-CVE-2024-47081">CVE-2024-47081</a><a class="chip" href="#f-CVE-2026-25645">CVE-2026-25645</a></td></tr>
   <tr><td class="muted">7</td><td><div class="act"><strong>Upgrade to 3.5.0 (fixes all 2)</strong><div class="muted small">Replace the copied file with version 3.5.0.</div></div></td>
   <td class="mono">jquery 3.4.1</td>
@@ -229,7 +229,7 @@
   <td class="mono"><div class="where">Gemfile.lock<div class="muted">via actionpack, actionview</div></div></td>
   <td><span class="sev" style="background:#B9770E">MODERATE</span></td>
   <td><span class="chip" title="Chance of exploitation in the next 30 days (FIRST EPSS)">EPSS 0.4%</span></td>
-  <td><div class="exp"><strong style="color:#B9770E">Probably exposed</strong><div class="muted small">Ships inside rails, devise, which the app uses; the app does not load it directly.</div></div></td>
+  <td><div class="exp"><strong style="color:#B9770E">Probably exposed</strong><div class="muted small">Ships inside rails, devise, which the app uses; the app does not load it directly. The advisory names no code to look for in the app, so read in it what the fla…</div></div></td>
   <td><a class="chip" href="#f-CVE-2026-128068">CVE-2026-128068</a><a class="chip" href="#f-CVE-2026-128069">CVE-2026-128069</a></td></tr>
   <tr><td class="muted">17</td><td><div class="act"><strong>Upgrade to 5.0.4</strong><code class="cmd">bundle update devise --conservative</code><div class="muted small">The Gemfile allows only devise = 5.0.3: change that to allow 5.0.4 first.</div></div></td>
   <td class="mono">devise 5.0.3</td>
@@ -324,7 +324,7 @@
 
 <h2 id="whats-new">What's new</h2>
 
-  <p>Since the last run (2027-01-02 06:49): <strong>4 new</strong>, <strong>3 fixed</strong>.</p>
+  <p>Since the last run (2027-01-02 08:38): <strong>4 new</strong>, <strong>3 fixed</strong>.</p>
     <table><tr><th></th><th>Advisory</th><th>Severity</th><th>Affects</th><th>Is the app exposed?</th></tr>
       <tr><td><span class="chip new">NEW</span></td><td><a href="https://nvd.nist.gov/vuln/detail/CVE-2021-23337"><strong>CVE-2021-23337</strong></a></td><td><span class='sev' style='background:#C0392B'>HIGH</span> <small>7.2</small></td><td>lodash 4.17.20</td><td><strong style='color:#C0392B'>Really exposed</strong></td></tr>
       <tr><td><span class="chip new">NEW</span></td><td><a href="https://nvd.nist.gov/vuln/detail/CVE-2026-4800"><strong>CVE-2026-4800</strong></a></td><td><span class='sev' style='background:#C0392B'>HIGH</span> <small>8.1</small></td><td>lodash 4.17.20</td><td><strong style='color:#C0392B'>Really exposed</strong></td></tr>
@@ -338,7 +338,7 @@
   <a class="chip" href="https://nvd.nist.gov/vuln/detail/CVE-2026-139876">CVE-2026-139876 · HIGH · Really exposed</a><a class="chip" href="https://nvd.nist.gov/vuln/detail/CVE-2026-144616">CVE-2026-144616 · MODERATE · Really exposed</a><a class="chip" href="https://nvd.nist.gov/vuln/detail/CVE-2026-142592">CVE-2026-142592 · HIGH · Probably exposed</a><a class="chip" href="https://github.com/advisories/GHSA-gqcm-cgjr-rj43">GHSA-gqcm-cgjr-rj43 · HIGH · Probably exposed</a><a class="chip" href="https://nvd.nist.gov/vuln/detail/CVE-2026-142591">CVE-2026-142591 · MODERATE · Probably exposed</a><a class="chip" href="https://nvd.nist.gov/vuln/detail/CVE-2026-142593">CVE-2026-142593 · MODERATE · Probably exposed</a><a class="chip" href="https://nvd.nist.gov/vuln/detail/CVE-2026-142594">CVE-2026-142594 · LOW · Probably exposed</a><a class="chip" href="https://nvd.nist.gov/vuln/detail/CVE-2026-140000">CVE-2026-140000 · HIGH · Installed only, safe</a><a class="chip" href="https://nvd.nist.gov/vuln/detail/CVE-2026-144302">CVE-2026-144302 · HIGH · Installed only, safe</a><a class="chip" href="https://nvd.nist.gov/vuln/detail/CVE-2026-144303">CVE-2026-144303 · HIGH · Installed only, safe</a><a class="chip" href="https://github.com/advisories/GHSA-6hw9-9f4r-6qjx">GHSA-6hw9-9f4r-6qjx · HIGH · Installed only, safe</a><a class="chip" href="https://github.com/advisories/GHSA-m2m9-x8hc-cr69">GHSA-m2m9-x8hc-cr69 · HIGH · Installed only, safe</a></p>
 
 <h2 id="findings">Findings <span class="count">(72)</span></h2>
-<div class="legend"><div><strong style="color:#C0392B">Really exposed</strong>: The app&#39;s own code uses the vulnerable package (or the code the advisory names) and it ships.</div><div><strong style="color:#B9770E">Probably exposed</strong>: The package ships with the app, but no use of the vulnerable part was found in the app&#39;s own code (it comes in underneath another package, or the part the advisory names is not called). Not proof that it is safe.</div><div><strong style="color:#7D3C98">Needs review</strong>: Cannot be told from the code: depends on how it is configured or deployed.</div><div><strong style="color:#2874A6">Installed only, safe</strong>: The package is installed but only development, test or build tooling uses it: the running app is not exposed.</div></div>
+<div class="legend"><div><strong style="color:#C0392B">Really exposed</strong>: The app&#39;s own code uses the vulnerable package (or the code the advisory names) and it ships.</div><div><strong style="color:#B9770E">Probably exposed</strong>: The package ships with the app, but no use of the vulnerable part was found in the app&#39;s own code (it comes in underneath another package, the app&#39;s code never names it, or the part the advisory names is not called). Not proof that it is safe.</div><div><strong style="color:#7D3C98">Needs review</strong>: Cannot be told from the code: depends on how it is configured or deployed.</div><div><strong style="color:#2874A6">Installed only, safe</strong>: The package is installed but only development, test or build tooling uses it: the running app is not exposed.</div></div>
 <div class="toolbar" id="ftools">
   <input id="fq" placeholder="Search: id, package, file, reason…" oninput="applyFilters()">
   <button class="on" data-f="all">All</button>
@@ -366,7 +366,7 @@
   <tr class="detail"><td colspan="6">
     <div>Command Injection in lodash</div>
     
-    <div class="why"><strong>Why Really exposed:</strong> Imported by the app&#39;s JavaScript (project root).</div>
+    <div class="why"><strong>Why Really exposed:</strong> Imported by the app&#39;s JavaScript (project root). The advisory names no code to look for in the app, so read in it what the flaw needs.</div>
     <div class="ev"><span class="mono">app/javascript/application.js:1</span> <span class="mono muted">import _ from &quot;lodash&quot;</span></div>
     
     <small><a href="https://github.com/advisories/GHSA-35jh-r3h4-6jhm">GitHub advisory GHSA-35jh-r3h4-6jhm</a> · <a href="https://nvd.nist.gov/vuln/detail/CVE-2021-23337">NVD CVE-2021-23337</a> · <a href="https://osv.dev/vulnerability/GHSA-35jh-r3h4-6jhm">OSV GHSA-35jh-r3h4-6jhm</a> · <a href="https://github.com/lodash/lodash/commit/3469357cff396a26c363f8c1b5a91dde28ba4b1c">fix commit (github.com)</a> · <a href="https://www.oracle.com/security-alerts/cpuoct2021.html">oracle.com</a> · <a href="https://www.oracle.com/security-alerts/cpujul2022.html">oracle.com</a> · <a href="https://www.oracle.com/security-alerts/cpujan2022.html">oracle.com</a> · <a href="https://www.oracle.com//security-alerts/cpujul2021.html">oracle.com</a> · published 2021-05-06 · first seen here 2027-01-02</small>
@@ -406,7 +406,7 @@
   <tr class="detail"><td colspan="6">
     <div>Improper Input Validation in PyYAML</div>
     
-    <div class="why"><strong>Why Really exposed:</strong> Imported by the project&#39;s Python code.</div>
+    <div class="why"><strong>Why Really exposed:</strong> Imported by the project&#39;s Python code. The advisory names no code to look for in the app, so read in it what the flaw needs.</div>
     <div class="ev"><span class="mono">services/recommend/recommend.py:2</span> <span class="mono muted">import yaml</span></div>
     
     <small><a href="https://github.com/advisories/GHSA-8q59-q68h-6hv4">GitHub advisory GHSA-8q59-q68h-6hv4</a> · <a href="https://nvd.nist.gov/vuln/detail/CVE-2020-14343">NVD CVE-2020-14343</a> · <a href="https://osv.dev/vulnerability/GHSA-8q59-q68h-6hv4">OSV GHSA-8q59-q68h-6hv4</a> · <a href="https://github.com/SeldonIO/seldon-core/issues/2252">issue (github.com)</a> · <a href="https://github.com/yaml/pyyaml/issues/420">issue (github.com)</a> · <a href="https://github.com/yaml/pyyaml/issues/420#issuecomment-663673966">issue (github.com)</a> · <a href="https://github.com/yaml/pyyaml/commit/a001f2782501ad2d24986959f0239a354675f9dc">fix commit (github.com)</a> · <a href="https://bugzilla.redhat.com/show_bug.cgi?id=1860466">bugzilla.redhat.com</a> · published 2021-03-25 · first seen here 2027-01-02</small>
@@ -426,7 +426,7 @@
   <tr class="detail"><td colspan="6">
     <div>axios: Prototype-polluted unsubscribe causes an uncaught exception in fetch signal cleanup</div>
     
-    <div class="why"><strong>Why Really exposed:</strong> Imported by the app&#39;s JavaScript (project root).</div>
+    <div class="why"><strong>Why Really exposed:</strong> Imported by the app&#39;s JavaScript (project root). The advisory names no code to look for in the app, so read in it what the flaw needs.</div>
     <div class="ev"><span class="mono">app/javascript/application.js:2</span> <span class="mono muted">import axios from &quot;axios&quot;</span></div>
     
     <small><a href="https://github.com/advisories/GHSA-6746-99mh-37fc">GitHub advisory GHSA-6746-99mh-37fc</a> · <a href="https://nvd.nist.gov/vuln/detail/CVE-2026-139876">NVD CVE-2026-139876</a> · <a href="https://osv.dev/vulnerability/GHSA-6746-99mh-37fc">OSV GHSA-6746-99mh-37fc</a> · <a href="https://github.com/axios/axios/security/advisories/GHSA-6746-99mh-37fc">github.com</a> · <a href="https://github.com/axios/axios/pull/11242">fix pull request (github.com)</a> · <a href="https://github.com/axios/axios/commit/2498c233438eb72c9a9ee8540ded19c6ef4224fa">fix commit (github.com)</a> · <a href="https://github.com/axios/axios">github.com</a> · <a href="https://github.com/axios/axios/blob/v1.20.0/lib/helpers/composeSignals.js#L36-L46">github.com</a> · published 2026-12-22 · first seen here 2027-01-02</small>
@@ -446,7 +446,7 @@
   <tr class="detail"><td colspan="6">
     <div>Bootstrap Vulnerable to Cross-Site Scripting</div>
     
-    <div class="why"><strong>Why Really exposed:</strong> The app loads bootstrap 4.1.3 straight from a CDN (app/views/layouts/application.html.erb:5, app/views/layouts/application.html.erb:6).</div>
+    <div class="why"><strong>Why Really exposed:</strong> The app loads bootstrap 4.1.3 straight from a CDN (app/views/layouts/application.html.erb:5, app/views/layouts/application.html.erb:6). The advisory names no code to look for in the app, so read in it what the flaw needs.</div>
     <div class="ev"><span class="mono">app/views/layouts/application.html.erb:5</span> <span class="mono muted">loads bootstrap 4.1.3 from a CDN</span></div><div class="ev"><span class="mono">app/views/layouts/application.html.erb:6</span> <span class="mono muted">loads bootstrap 4.1.3 from a CDN</span></div>
     
     <small><a href="https://github.com/advisories/GHSA-9v3m-8fp8-mj99">GitHub advisory GHSA-9v3m-8fp8-mj99</a> · <a href="https://nvd.nist.gov/vuln/detail/CVE-2019-8331">NVD CVE-2019-8331</a> · <a href="https://osv.dev/vulnerability/GHSA-9v3m-8fp8-mj99">OSV GHSA-9v3m-8fp8-mj99</a> · <a href="https://github.com/twbs/bootstrap/pull/28236">fix pull request (github.com)</a> · <a href="https://lists.apache.org/thread.html/52e0e6b5df827ee7f1e68f7cc3babe61af3b2160f5d74a85469b7b0e%40%3Cdev.superset.apache.org%3E">lists.apache.org</a> · <a href="https://lists.apache.org/thread.html/52e0e6b5df827ee7f1e68f7cc3babe61af3b2160f5d74a85469b7b0e@%3Cdev.superset.apache.org%3E">lists.apache.org</a> · <a href="https://lists.apache.org/thread.html/54df3aeb4239b64b50b356f0ca6f986e3c4ca5b84c515dce077c7854%40%3Cuser.flink.apache.org%3E">lists.apache.org</a> · <a href="https://lists.apache.org/thread.html/54df3aeb4239b64b50b356f0ca6f986e3c4ca5b84c515dce077c7854@%3Cuser.flink.apache.org%3E">lists.apache.org</a> · published 2019-02-22 · first seen here 2027-01-02</small>
@@ -466,7 +466,7 @@
   <tr class="detail"><td colspan="6">
     <div>Injection/XSS in Redcarpet</div>
     
-    <div class="why"><strong>Why Really exposed:</strong> In the Gemfile&#39;s runtime groups, so Bundler.require loads it when the app boots.</div>
+    <div class="why"><strong>Why Really exposed:</strong> In the Gemfile&#39;s runtime groups, so Bundler.require loads it when the app boots. The advisory names no code to look for in the app, so read in it what the flaw needs.</div>
     
     
     <small><a href="https://github.com/advisories/GHSA-q3wr-qw3g-3p4h">GitHub advisory GHSA-q3wr-qw3g-3p4h</a> · <a href="https://nvd.nist.gov/vuln/detail/CVE-2020-26298">NVD CVE-2020-26298</a> · <a href="https://osv.dev/vulnerability/GHSA-q3wr-qw3g-3p4h">OSV GHSA-q3wr-qw3g-3p4h</a> · <a href="https://github.com/vmg/redcarpet/commit/a699c82292b17c8e6a62e1914d5eccc252272793">fix commit (github.com)</a> · <a href="https://github.com/rubysec/ruby-advisory-db/blob/master/gems/redcarpet/CVE-2020-26298.yml">github.com</a> · <a href="https://github.com/vmg/redcarpet">github.com</a> · <a href="https://github.com/vmg/redcarpet/blob/master/CHANGELOG.md#version-351-security">github.com</a> · <a href="https://lists.debian.org/debian-lts-announce/2021/01/msg00014.html">lists.debian.org</a> · published 2021-01-11 · first seen here 2027-01-02</small>
@@ -486,7 +486,7 @@
   <tr class="detail"><td colspan="6">
     <div>Requests vulnerable to .netrc credentials leak via malicious URLs</div>
     
-    <div class="why"><strong>Why Really exposed:</strong> Imported by the project&#39;s Python code.</div>
+    <div class="why"><strong>Why Really exposed:</strong> Imported by the project&#39;s Python code. The advisory names no code to look for in the app, so read in it what the flaw needs.</div>
     <div class="ev"><span class="mono">services/recommend/recommend.py:1</span> <span class="mono muted">import requests</span></div>
     
     <small><a href="https://github.com/advisories/GHSA-9hjg-9r4m-mvj7">GitHub advisory GHSA-9hjg-9r4m-mvj7</a> · <a href="https://nvd.nist.gov/vuln/detail/CVE-2024-47081">NVD CVE-2024-47081</a> · <a href="https://osv.dev/vulnerability/GHSA-9hjg-9r4m-mvj7">OSV GHSA-9hjg-9r4m-mvj7</a> · <a href="https://github.com/psf/requests/security/advisories/GHSA-9hjg-9r4m-mvj7">github.com</a> · <a href="https://github.com/psf/requests/pull/6965">fix pull request (github.com)</a> · <a href="https://github.com/psf/requests/commit/96ba401c1296ab1dda74a2365ef36d88f7d144ef">fix commit (github.com)</a> · <a href="https://github.com/psf/requests">github.com</a> · <a href="https://github.com/psf/requests/releases/tag/v2.32.4">release notes (github.com)</a> · published 2025-06-09 · first seen here 2027-01-02</small>
@@ -506,7 +506,7 @@
   <tr class="detail"><td colspan="6">
     <div>Axios: allowAbsoluteUrls bypass can redirect requests from a slash-only baseURL</div>
     
-    <div class="why"><strong>Why Really exposed:</strong> Imported by the app&#39;s JavaScript (project root).</div>
+    <div class="why"><strong>Why Really exposed:</strong> Imported by the app&#39;s JavaScript (project root). The advisory names no code to look for in the app, so read in it what the flaw needs.</div>
     <div class="ev"><span class="mono">app/javascript/application.js:2</span> <span class="mono muted">import axios from &quot;axios&quot;</span></div>
     
     <small><a href="https://github.com/advisories/GHSA-26pv-57r2-4g6r">GitHub advisory GHSA-26pv-57r2-4g6r</a> · <a href="https://nvd.nist.gov/vuln/detail/CVE-2026-144616">NVD CVE-2026-144616</a> · <a href="https://osv.dev/vulnerability/GHSA-26pv-57r2-4g6r">OSV GHSA-26pv-57r2-4g6r</a> · <a href="https://github.com/axios/axios/pull/11476">fix pull request (github.com)</a> · <a href="https://github.com/axios/axios/pull/11517">fix pull request (github.com)</a> · <a href="https://github.com/axios/axios/commit/644097e2222d092c3cff5690bd6170f12f0f7303">fix commit (github.com)</a> · <a href="https://github.com/axios/axios/commit/7c281d8f7a054a5a1527a50cbe444e217599274a">fix commit (github.com)</a> · <a href="https://github.com/axios/axios">github.com</a> · published 2026-12-04 · first seen here 2027-01-02</small>
@@ -746,7 +746,7 @@
   <tr class="detail"><td colspan="6">
     <div>Potential XSS vulnerability in jQuery</div>
     
-    <div class="why"><strong>Why Probably exposed:</strong> A copy of jquery 3.4.1 is loaded by the app: app/views/layouts/application.html.erb:7 refers to public/javascripts/jquery-3.4.1.min.js, so it ships to browsers.</div>
+    <div class="why"><strong>Why Probably exposed:</strong> A copy of jquery 3.4.1 is loaded by the app: app/views/layouts/application.html.erb:7 refers to public/javascripts/jquery-3.4.1.min.js, so it ships to browsers. The advisory names no code to look for in the app, so read in it what the flaw needs.</div>
     <div class="ev"><span class="mono">app/views/layouts/application.html.erb:7</span> <span class="mono muted">&lt;script src=&quot;/javascripts/jquery-3.4.1.min.js&quot;&gt;&lt;/script&gt;</span></div>
     
     <small><a href="https://github.com/advisories/GHSA-gxr4-xjj5-5px2">GitHub advisory GHSA-gxr4-xjj5-5px2</a> · <a href="https://nvd.nist.gov/vuln/detail/CVE-2020-11022">NVD CVE-2020-11022</a> · <a href="https://osv.dev/vulnerability/GHSA-gxr4-xjj5-5px2">OSV GHSA-gxr4-xjj5-5px2</a> · <a href="https://github.com/jquery/jquery/security/advisories/GHSA-gxr4-xjj5-5px2">github.com</a> · <a href="https://github.com/maximebf/php-debugbar/issues/447">issue (github.com)</a> · <a href="https://github.com/jquery/jquery/commit/1d61fd9407e6fbe82fe55cb0b938307aa0791f77">fix commit (github.com)</a> · <a href="https://github.com/maximebf/php-debugbar/commit/847216e60544258c881f2733d699bbcfeefac0fc">fix commit (github.com)</a> · <a href="https://blog.jquery.com/2020/04/10/jquery-3-5-0-released">blog.jquery.com</a> · published 2020-04-29 · first seen here 2027-01-02</small>
@@ -786,7 +786,7 @@
   <tr class="detail"><td colspan="6">
     <div>Action View: Possible XSS vulnerability in strip_tags</div>
     
-    <div class="why"><strong>Why Probably exposed:</strong> Ships inside rails, devise, which the app uses; the app does not load it directly.</div>
+    <div class="why"><strong>Why Probably exposed:</strong> Ships inside rails, devise, which the app uses; the app does not load it directly. The advisory names no code to look for in the app, and this gem works on every request, so read in it what the flaw needs.</div>
     
     
     <small><a href="https://github.com/advisories/GHSA-rq8q-p985-fjq7">GitHub advisory GHSA-rq8q-p985-fjq7</a> · <a href="https://nvd.nist.gov/vuln/detail/CVE-2026-126070">NVD CVE-2026-126070</a> · <a href="https://osv.dev/vulnerability/GHSA-rq8q-p985-fjq7">OSV GHSA-rq8q-p985-fjq7</a> · <a href="https://github.com/rails/rails/security/advisories/GHSA-rq8q-p985-fjq7">github.com</a> · <a href="https://github.com/rails/rails/commit/568b19cb860322885593e308a7f27aceb779e9d7">fix commit (github.com)</a> · <a href="https://github.com/rails/rails/commit/c3772a10f405f9644125cbb484adfd2aa7a25a59">fix commit (github.com)</a> · <a href="https://github.com/rails/rails">github.com</a> · <a href="https://github.com/rails/rails/releases/tag/v8.0.5.2">release notes (github.com)</a> · published 2026-11-12 · first seen here 2027-01-02</small>
@@ -966,7 +966,7 @@
   <tr class="detail"><td colspan="6">
     <div>Action View: Possible XSS vulnerability in text helpers</div>
     
-    <div class="why"><strong>Why Probably exposed:</strong> Ships inside rails, devise, which the app uses; the app does not load it directly.</div>
+    <div class="why"><strong>Why Probably exposed:</strong> Ships inside rails, devise, which the app uses; the app does not load it directly. The advisory names no code to look for in the app, and this gem works on every request, so read in it what the flaw needs.</div>
     
     
     <small><a href="https://github.com/advisories/GHSA-2p2f-4rq4-gjwc">GitHub advisory GHSA-2p2f-4rq4-gjwc</a> · <a href="https://nvd.nist.gov/vuln/detail/CVE-2026-126079">NVD CVE-2026-126079</a> · <a href="https://osv.dev/vulnerability/GHSA-2p2f-4rq4-gjwc">OSV GHSA-2p2f-4rq4-gjwc</a> · <a href="https://github.com/rails/rails/security/advisories/GHSA-2p2f-4rq4-gjwc">github.com</a> · <a href="https://github.com/rails/rails/commit/009ea68342d05d02087c04dae7faaa4e4c1def11">fix commit (github.com)</a> · <a href="https://github.com/rails/rails/commit/adc3a32d4abea77ed3aacf6f5fb71cfc005bef73">fix commit (github.com)</a> · <a href="https://github.com/rails/rails">github.com</a> · <a href="https://github.com/rails/rails/releases/tag/v8.0.5.2">release notes (github.com)</a> · published 2026-11-12 · first seen here 2027-01-02</small>
@@ -1146,7 +1146,7 @@
   <tr class="detail"><td colspan="6">
     <div>rails-html-sanitizer: Possible regular expression denial of service with certain configurations</div>
     
-    <div class="why"><strong>Why Probably exposed:</strong> Ships inside rails, devise, which the app uses; the app does not load it directly.</div>
+    <div class="why"><strong>Why Probably exposed:</strong> Ships inside rails, devise, which the app uses; the app does not load it directly. The advisory names no code to look for in the app, so read in it what the flaw needs.</div>
     
     
     <small><a href="https://github.com/advisories/GHSA-cpgf-5mjf-73p7">GitHub advisory GHSA-cpgf-5mjf-73p7</a> · <a href="https://nvd.nist.gov/vuln/detail/CVE-2026-128068">NVD CVE-2026-128068</a> · <a href="https://osv.dev/vulnerability/GHSA-cpgf-5mjf-73p7">OSV GHSA-cpgf-5mjf-73p7</a> · <a href="https://github.com/rails/rails-html-sanitizer/security/advisories/GHSA-cpgf-5mjf-73p7">github.com</a> · <a href="https://github.com/rails/rails-html-sanitizer/commit/f776f963b9d9346271aade9cb903e793fd38e865">fix commit (github.com)</a> · <a href="https://github.com/rails/rails-html-sanitizer">github.com</a> · <a href="https://github.com/rails/rails-html-sanitizer/releases/tag/v1.7.2">release notes (github.com)</a> · <a href="https://github.com/rubysec/ruby-advisory-db/blob/master/gems/rails-html-sanitizer/GHSA-cpgf-5mjf-73p7.yml">github.com</a> · published 2026-11-13 · first seen here 2027-01-02</small>
@@ -1166,7 +1166,7 @@
   <tr class="detail"><td colspan="6">
     <div>rails-html-sanitizer: Possible XSS via shared scrubber state in concurrent calls</div>
     
-    <div class="why"><strong>Why Probably exposed:</strong> Ships inside rails, devise, which the app uses; the app does not load it directly.</div>
+    <div class="why"><strong>Why Probably exposed:</strong> Ships inside rails, devise, which the app uses; the app does not load it directly. The advisory names no code to look for in the app, so read in it what the flaw needs.</div>
     
     
     <small><a href="https://github.com/advisories/GHSA-h7wh-q2qr-458c">GitHub advisory GHSA-h7wh-q2qr-458c</a> · <a href="https://nvd.nist.gov/vuln/detail/CVE-2026-128069">NVD CVE-2026-128069</a> · <a href="https://osv.dev/vulnerability/GHSA-h7wh-q2qr-458c">OSV GHSA-h7wh-q2qr-458c</a> · <a href="https://github.com/rails/rails-html-sanitizer/security/advisories/GHSA-h7wh-q2qr-458c">github.com</a> · <a href="https://github.com/rails/rails-html-sanitizer/issues/228">issue (github.com)</a> · <a href="https://github.com/rails/rails-html-sanitizer/commit/15f764c3563d5dd9b97ad32eaa7454577ccec4b9">fix commit (github.com)</a> · <a href="https://github.com/rails/rails-html-sanitizer">github.com</a> · <a href="https://github.com/rails/rails-html-sanitizer/releases/tag/v1.7.2">release notes (github.com)</a> · published 2026-11-13 · first seen here 2027-01-02</small>
