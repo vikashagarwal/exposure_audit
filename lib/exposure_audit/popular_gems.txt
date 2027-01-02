@@ -422,7 +422,6 @@ aws-sdk-ssoadmin
 aws-sdk-ssooidc
 aws-sdk-states
 aws-sdk-storagegateway
-aws-sdk-sts
 aws-sdk-support
 aws-sdk-supportapp
 aws-sdk-swf
@@ -1202,6 +1201,7 @@ marginalia
 matrix
 maxmind-db
 maxminddb
+mcp
 mechanize
 memoist
 memoizable

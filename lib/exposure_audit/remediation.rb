@@ -4,9 +4,10 @@ module ExposureAudit
   # What to do first, and what was checked.
   #
   #   plan      one row per vulnerable package version (or runtime), in the order to fix them: the action
-  #             (upgrade to the lowest version that fixes every advisory on it, remove a malicious package, or
-  #             "no fix yet"), where it sits, how it is pulled in, and the three separate signals behind its
-  #             place in the list: severity, exploit activity (CISA KEV, EPSS) and exposure. Its :fixes say how
+  #             (upgrade to the lowest version that fixes every advisory on it, or the next one when npm marks
+  #             that as deprecated (NpmReleases), remove a malicious package, or "no fix yet"), where it sits,
+  #             how it is pulled in, and the three separate signals behind its place in the list: severity,
+  #             exploit activity (CISA KEV, EPSS) and exposure. Its :fixes say how
   #             (FixCommands): the command to run, or what to change by hand. Findings that are
   #             only installed (dev, test, build) are left out; they are in the full list.
   #   coverage  every scan, and whether it ran, was turned off, or failed, so an empty report is never read
@@ -37,7 +38,7 @@ module ExposureAudit
         f.affects.each do |a|
           key = [a[:ecosystem], a[:package], a[:version]]
           r = rows[key] ||= { rank: rank, package: a[:package].to_s, version: a[:version].to_s, ecosystem: a[:ecosystem].to_s,
-                              where: [], places: [], path: nil, advisories: [], targets: [], unfixed: 0, other_fix: [],
+                              where: [], places: [], path: nil, advisories: [], targets: [], listed: [], unfixed: 0, other_fix: [],
                               malicious: false, kev: nil, epss: nil, severity: f.severity, exposure: verdict(f),
                               reason: f.exposure ? f.exposure[:reason].to_s : "", evidence: [] }
           r[:where] << a[:lockfile].to_s unless a[:lockfile].to_s.empty?
@@ -46,6 +47,7 @@ module ExposureAudit
           next if r[:advisories].include?(f.primary_id)
 
           r[:advisories] << f.primary_id
+          r[:listed].concat(Array(a[:fixed_in]).map { |x| fix_version(x, a[:package]) }.compact)
           target = lowest_fix(a[:version], a[:fixed_in], a[:package])
           if target then r[:targets] << target
           elsif (other = other_fix(a)) then r[:other_fix] << other
@@ -65,6 +67,7 @@ module ExposureAudit
       rows.values.sort_by { |r| r[:rank] }.map do |r|
         r[:where].uniq!
         r[:evidence] = r[:evidence].uniq.first(3)
+        r[:target], r[:npm_mark] = target(r, result)
         r[:action] = action(r, result)
         r[:fixes] = FixCommands.for_row(r, result.manifests)
         r
@@ -162,6 +165,19 @@ module ExposureAudit
       above.empty? ? nil : above.min_by(&:first).last
     end
 
+    # The version to upgrade to, and what npm's deprecation mark has to do with it (nil: nothing).
+    def target(r, result)
+      lowest = r[:targets].max_by { |x| version(x) || Gem::Version.new("0") }
+      marked = (r[:ecosystem] == "npm" && result.npm_releases) || {}
+      key = [r[:package], r[:version], lowest]
+      return [lowest, nil] unless marked.key?(key)
+
+      better = marked[key]
+      return [better, "npm marks #{lowest} as deprecated"] if better
+
+      [lowest, "npm marks it as deprecated, with no newer #{NpmReleases.major_of(lowest)}.x to take instead"]
+    end
+
     # A listed fix that is not a version of this package to upgrade to: npm audit names the package to upgrade
     # instead ("react-scripts@5.0.1"), or only says there is one.
     def other_fix(a)
@@ -196,13 +212,14 @@ module ExposureAudit
         end
         return latest ? "Upgrade to #{latest} (the latest patch of its line)" : "Upgrade to a supported, patched release"
       end
-      target = r[:targets].max_by { |x| version(x) || Gem::Version.new("0") }
+      target = r[:target]
       total = r[:advisories].size
       others = r[:other_fix].uniq.first(2).join(", ")
       if target && r[:unfixed].zero? && others.empty?
-        "Upgrade to #{target}#{total > 1 ? " (fixes all #{total})" : ''}"
+        extra = [total > 1 ? "fixes all #{total}" : nil, r[:npm_mark]].compact
+        "Upgrade to #{target}#{extra.empty? ? '' : " (#{extra.join('; ')})"}"
       elsif target
-        "Upgrade to #{target} (fixes #{r[:targets].size} of #{total}); " +
+        "Upgrade to #{target} (#{["fixes #{r[:targets].size} of #{total}", r[:npm_mark]].compact.join('; ')}); " +
           [others.empty? ? nil : "for the others, #{others}", r[:unfixed].zero? ? nil : "no fix yet for the rest"].compact.join("; ")
       elsif !others.empty?
         "#{others[0].upcase}#{others[1..-1]}#{r[:unfixed].zero? ? '' : '; no fix yet for the rest'}"

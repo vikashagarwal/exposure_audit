@@ -124,6 +124,7 @@ module ExposureAudit
         log = o[:quiet] ? nil : ->(msg) { @err.puts "  #{msg}" }
         result = Scanner.new(root, config, ref: o[:ref], log: log).run
         compare_with_base(result, root, config, log)
+        result.npm_releases = NpmReleases.check(result, log: log) if config.scan?(:npm_audit)
         dir = File.expand_path(config["report"]["output"].to_s, root)
         files = Report.new(result, config).write(dir, Array(config["report"]["formats"]))
         result.history&.save(run_summary(result, o))

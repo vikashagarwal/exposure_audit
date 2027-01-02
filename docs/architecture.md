@@ -54,6 +54,7 @@ Lookups send package names, versions, advisory ids and the public source address
 | 9 | `release_source.rb` | For each updated gem: does the version have a tag in its source repository (read over HTTPS as `git ls-remote --tags` does, no git needed) and a signature on rubygems.org, when the versions before it had them. |
 | 10 | `base_compare.rb` | `--new-only` or `--format comment` with `--base`: scans the base ref for what is needed and marks which findings it already had. |
 | 10 | `fix_commands.rb` | The command or the line to change for each Fix first row, and what holds the package back, from the lockfiles alone. |
+| 10 | `npm_releases.rb` | Does npm mark a version that Fix first would suggest as deprecated, and which one to take instead. Asked once, after the scan (`cli.rb`), and kept in the result. |
 | 10 | `remediation.rb` | **Fix first** (one action per vulnerable package, in priority order) and **What was checked** (every scan's status), and which scans that did not run make a `fail_on` check worthless (`blind_spots`). |
 | 10 | `report.rb` | HTML (one self-contained page), Markdown, JSON, SARIF, `packages.csv`, the CI summary, the pull request comment and the badge. |
 | 10 | `cyclonedx.rb` | CycloneDX 1.5 SBOM (components, hashes, dependency graph) and VEX (analysis state, justification, evidence). |

@@ -15,11 +15,11 @@ module ExposureAudit
     SAFE_NAME = %r{\A@?[A-Za-z0-9][\w.-]*(/[A-Za-z0-9][\w.-]*)?\z}
     SAFE_VERSION = /\A\d[0-9A-Za-z.+-]*\z/
 
-    # row: a Remediation.plan row, with :places (one per file it is in) and :targets.
+    # row: a Remediation.plan row, with :places (one per file it is in) and :target.
     def for_row(row, manifests)
       return [] if row[:malicious] || row[:ecosystem] == "runtime"
 
-      target = row[:targets].max_by { |v| Remediation.version(v) || Gem::Version.new("0") }
+      target = row[:target]
       row[:places].map do |place|
         manifest = manifests.find { |m| m.path == place[:lockfile] }
         command, note = target ? fix(row, place, manifest, target) : [place[:npm_audit_fix] ? in_dir(place[:lockfile], "npm audit fix") : nil, nil]

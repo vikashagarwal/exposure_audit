@@ -7,7 +7,7 @@ module ExposureAudit
   # Runs every enabled scan over one project and returns a Result.
   class Scanner
     Result = Compat.kw_struct(:project, :source_label, :started_at, :finished_at, :config_path, :scans, :manifests,
-                              :packages, :findings, :runtimes, :notes, :history, :gem_changes, :compared) do
+                              :packages, :findings, :runtimes, :notes, :history, :gem_changes, :compared, :npm_releases) do
       def open_findings
         findings.reject(&:ignored)
       end

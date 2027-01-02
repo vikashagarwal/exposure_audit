@@ -40,7 +40,8 @@ module ExposureAudit
                               # .gem from rubygems.org (read as data, never run) and flags risky changes,
                               # and new gems whose name is unknown there or almost a well-known gem's
         bundler_audit: true   # `bundle-audit check --update` on every Gemfile.lock (bundled with this gem)
-        npm_audit: true       # `npm audit --package-lock-only` on every package-lock.json (needs npm on PATH)
+        npm_audit: true       # `npm audit --package-lock-only` on every package-lock.json (needs npm on PATH),
+                              # and asks npm's registry whether a version that Fix first suggests is deprecated
         exploits: true        # marks CVEs attackers are using (CISA KEV catalog) and the chance of
                               # exploitation in the next 30 days (FIRST EPSS); sends only CVE ids
         exposure: true        # works out whether the app really uses each vulnerable package

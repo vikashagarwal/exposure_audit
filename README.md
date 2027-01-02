@@ -30,7 +30,7 @@ Why it exists: [AI is making vulnerabilities arrive faster](https://www.linkedin
 
 ```
 $ exposure_audit
-exposure_audit 0.9.4 — /srv/shop (working tree on main (4f2c9a1d0be), with uncommitted changes)
+exposure_audit 0.9.5 — /srv/shop (working tree on main (4f2c9a1d0be), with uncommitted changes)
   1842 packages in 7 sources; scans: vendored_js, bundled_js, assets, osv, bundler_audit, npm_audit, runtimes, services, brakeman, gem_diff, exploits, exposure
   Open findings: 11 (critical 0, high 0, moderate 10, low 1)
   Really exposed: 3 · Probably exposed: 4 · Needs review: 2 · Installed only, safe: 2
@@ -101,6 +101,10 @@ exposure_audit 0.9.4 — /srv/shop (working tree on main (4f2c9a1d0be), with unc
 
 ## New in 0.9
 
+**0.9.5: Fix first no longer suggests an npm version that npm marks as deprecated.** For lodash 4.17.20 it gave 4.18.0, the
+lowest version that fixes its advisories and, in npm's words, a "Bad release". It now gives 4.18.1 and says why. This asks
+npm's registry about the suggested versions ([what is sent, and how to turn it off](#privacy-what-leaves-your-machine)).
+
 **0.9.4: install steps for the Ruby that comes with macOS**, where `gem install exposure_audit` alone stops with "bundler requires
 Ruby version >= 3.2.0" ([the three commands](docs/compatibility.md#the-ruby-that-comes-with-macos)). The scans are the same as in 0.9.3.
 
@@ -164,7 +168,7 @@ Every source is found anywhere in the project, not only at the root. That includ
 | `services` | the servers and base OS images the project runs in containers: `FROM` lines in Dockerfiles and `image:` lines in compose files. PostgreSQL (`postgres`, `postgis/postgis`), MySQL, MariaDB, Redis, Elasticsearch, MongoDB, Memcached, RabbitMQ and nginx, including their `bitnami/` images; Debian, Ubuntu and Alpine, also from the suffix of other images (`ruby:3.3-slim-bookworm`, `node:20-alpine3.19`). Reads `${VAR:-default}` tags; skips untagged and `latest` images | endoflife.date (end of support, latest patch). For an exact server version (`redis:7.2.4`), NVD CVEs too. OS images get end-of-life only: their CVEs are in their packages, which need an image scanner such as `trivy image` |
 | `gem_diff` | gems added or updated in each `Gemfile.lock` since a git ref (`--base`; `HEAD` when the working tree is scanned): the old and new `.gem` files, read as data; for new gems (also ones only in the `Gemfile` so far), the name, downloads and age | the version before it, the tags in the gem's source repository, a list of the most downloaded gem names that ships with this gem, and the gem's release history on rubygems.org ([below](#reviewing-gem-updates-before-you-install-them)) |
 | `bundler_audit` | `bundle-audit check --update` on every `Gemfile.lock` | ruby-advisory-db |
-| `npm_audit` | `npm audit --package-lock-only` on every `package-lock.json` with whichever npm is on the PATH, 6 or newer (yarn, pnpm and bun lockfiles are covered by OSV only) | npm registry advisories |
+| `npm_audit` | `npm audit --package-lock-only` on every `package-lock.json` with whichever npm is on the PATH, 6 or newer (yarn, pnpm and bun lockfiles are covered by OSV only). Also asks whether npm marks a version that [Fix first](#fix-first) suggests as deprecated, for every npm package | npm registry advisories |
 | `brakeman` | the app's own Ruby code: every folder with a `config/application.rb`, or `config/environment.rb` for Rails 2.x (so `src/` or `apps/web` in a monorepo too) | Brakeman's checks (SQL injection, XSS, mass assignment, ...) |
 | `exploits` | the CVE ids of the findings | **CISA KEV** (the Known Exploited Vulnerabilities catalog: attackers are using it now) and **FIRST EPSS** (the chance it is exploited in the next 30 days). Known-exploited findings are marked and sorted first in each verdict group |
 | `exposure` | the app's own code, to decide whether each finding really affects it ([below](#is-the-app-really-exposed)) | — |
@@ -473,7 +477,9 @@ One row per vulnerable package (or runtime), in the order to fix them: malicious
 and really exposed, then by severity. Each row has:
 
 - **the action**: upgrade to the lowest version that fixes every advisory on it (for a library with fixes on
-  several release lines, the one above what you have), remove a malicious package, or "no fixed version yet";
+  several release lines, the one above what you have), remove a malicious package, or "no fixed version yet". When npm
+  marks that version as deprecated, it is the next one of the same major version that is not: lodash 4.18.1, as 4.18.0
+  was a bad release;
 - **how to do it**: the command for the lockfile's own tool (Bundler, npm, yarn, pnpm, bun, uv, Poetry, Pipenv), or the
   line to change by hand. When your Gemfile or another package does not allow the fixed version, it says which one
   ("Held back by sockjs 0.3.24 (needs websocket-driver ^0.7.4)"). Nothing is run for you;
@@ -539,7 +545,8 @@ scans:
                         # .gem from rubygems.org (read as data, never run) and flags risky changes,
                         # and new gems whose name is unknown there or almost a well-known gem's
   bundler_audit: true   # `bundle-audit check --update` on every Gemfile.lock (bundled with this gem)
-  npm_audit: true       # `npm audit --package-lock-only` on every package-lock.json (needs npm on PATH)
+  npm_audit: true       # `npm audit --package-lock-only` on every package-lock.json (needs npm on PATH),
+                        # and asks npm's registry whether a version that Fix first suggests is deprecated
   exploits: true        # marks CVEs attackers are using (CISA KEV catalog) and the chance of
                         # exploitation in the next 30 days (FIRST EPSS); sends only CVE ids
   exposure: true        # works out whether the app really uses each vulnerable package
@@ -713,7 +720,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: audit
-        uses: vikashagarwal/exposure_audit@v0.9.4
+        uses: vikashagarwal/exposure_audit@v0.9.5
         with:
           fail-on: high
           comment: true
@@ -742,7 +749,7 @@ finding at or above `fail-on` counts.
 
 Outputs: `report` (the folder), `sarif`, `open`, `really-exposed` and `new`. It runs on Linux runners and builds its
 image from the version you name, so pinning it to a commit pins everything of ours it runs:
-`vikashagarwal/exposure_audit@<commit> # v0.9.4`.
+`vikashagarwal/exposure_audit@<commit> # v0.9.5`.
 
 To list the findings under the repository's **Security** tab (free for public repositories), add
 `security-events: write` to `permissions` and this step:
@@ -814,7 +821,7 @@ git, npm and pip, for amd64 and arm64. It leaves out **Brakeman**, whose license
 own code is not checked. To add it, if its license suits you:
 
 ```dockerfile
-FROM ghcr.io/vikashagarwal/exposure_audit:0.9.4
+FROM ghcr.io/vikashagarwal/exposure_audit:0.9.5
 RUN gem install --no-document brakeman -v "< 10"
 ```
 
@@ -867,6 +874,7 @@ requests go out:
 | `www.cisa.gov` | nothing: the whole KEV catalog is downloaded (about 2 MB) |
 | `api.first.org` (EPSS) | the CVE ids of the findings, 100 per request |
 | npm registry (`npm audit`) | the lockfile's package names and versions, as `npm audit` always does |
+| `registry.npmjs.org` | the names of the vulnerable npm packages and the versions Fix first suggests for them, to see whether npm marks one as deprecated (turn off with `scans.npm_audit: false`, together with `npm audit`) |
 | GitHub (ruby-advisory-db) | nothing: a `git pull` of the list or, without `git`, a download of it (under 1 MB, from `codeload.github.com`) |
 | `rubygems.org` (`gem_diff`) | the names and versions of the gems that changed since the base ref (for new gems, also names that are only in the `Gemfile` so far): their release history, download count, and their old and new `.gem` files are downloaded. Gems locked to another gem server are left out |
 | `github.com`, `gitlab.com`, `codeberg.org` (`gem_diff`) | the address of the public repository that a changed gem names as its source, to read its tag names (turn off with `gem_diff.release_source: false`) |
@@ -874,8 +882,8 @@ requests go out:
 | your own project on GitLab | only in the GitLab job, and only with `EXPOSURE_AUDIT_TOKEN` set: that comment |
 | PyPI (`pip install --dry-run`) | the requirement names, to resolve unpinned Python requirements (turn off with `python.resolve: false`) |
 
-Answers are cached in `~/.cache/exposure_audit` (OSV details, the GitHub Actions list, end-of-life data, the KEV catalog
-and EPSS scores for a day, a repository's tag names too; downloaded `.gem` files for good, as a published version never changes). Set
+Answers are cached in `~/.cache/exposure_audit` (OSV details, the GitHub Actions list, end-of-life data, the KEV catalog,
+EPSS scores and npm's deprecation marks for a day, a repository's tag names too; downloaded `.gem` files for good, as a published version never changes). Set
 `NVD_API_KEY` to raise NVD's rate limit; it is sent only to NVD.
 
 ### No AI needed
@@ -935,7 +943,8 @@ treats a `.claude/` folder as tooling, like `scripts/` or `docs/`.
   `source:`, `git:` or `path:`. It checks that a release has a tag, not that the gem holds the same files as that tag,
   and that a signature is there, not that it is valid (rubygems.org checks that). It does not check owner changes.
 - **Fix first picks versions from the advisories.** The suggested version is the lowest one every advisory
-  lists as fixed. It does not check that version for other advisories: run the scan again after upgrading. What holds a
+  lists as fixed or, when npm marks that one as deprecated, the next one that is not. Yanked gems and Python releases are
+  not looked up. It does not check the version for other advisories: run the scan again after upgrading. What holds a
   package back is read from `Gemfile.lock` and npm's lockfile (npm 7 and newer); for the other lockfiles only the
   command is given. A command may bring a newer version than the lowest fixed one, if your Gemfile allows it.
 
