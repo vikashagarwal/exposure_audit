@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+Fixed:
+
+- **Two scans at the same time could disturb each other.** They share one download cache (`~/.cache/exposure_audit`), and one could read a file that the other was still writing. Depending on the file, a scan then counted as not run, which with `fail_on` means exit status 2, or the report said "The npm registry did not answer". A scan stopped while writing could leave such a file behind for up to a day, and a broken `.gem` file for good. Files now appear in the cache only when they are complete, and one that cannot be read is downloaded again.
+- **A cache that cannot be written no longer stops a scan**, for example with a full disk. The answer is used and not kept.
+
 ## 0.9.6 (2027-01-02)
 
 Why 0.9.6: fixes only. **A check with `fail_on` could pass although there was something to fail on.** And some "Really exposed" verdicts had no real reason, so the counts, the badge and the VEX can change. The findings are the same, but some list fewer affected versions, and some that had no severity now have one.

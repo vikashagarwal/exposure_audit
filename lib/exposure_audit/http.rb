@@ -5,6 +5,7 @@ require "uri"
 require "json"
 require "fileutils"
 require "digest"
+require "securerandom"
 # Load SHA256 now: Digest loads it lazily, and several scan threads asking for it at once can fail with
 # "Digest::Base cannot be directly inherited" (a Ruby race).
 require "digest/sha2"
@@ -21,16 +22,32 @@ module ExposureAudit
     module_function
 
     def get_json(url, headers: {}, cache_ttl: nil, tries: 4)
-      if cache_ttl
-        file = cache_file(url)
-        return JSON.parse(File.read(file, encoding: "UTF-8")) if File.exist?(file) && Time.now - File.mtime(file) < cache_ttl
-      end
+      kept = cache_ttl && cached(url, cache_ttl)
+      return kept if kept
+
       data = request(:get, url, nil, headers, tries)
-      if cache_ttl && data
-        FileUtils.mkdir_p(CACHE_DIR)
-        File.binwrite(cache_file(url), JSON.generate(data))
-      end
+      store(cache_file(url), JSON.generate(data)) if cache_ttl && data
       data
+    end
+
+    # The answer kept under this key, or nil when there is none, it is too old or it cannot be read: a scan that was
+    # stopped while writing leaves half a file.
+    def cached(key, ttl)
+      file = cache_file(key)
+      JSON.parse(File.read(file, encoding: "UTF-8")) if File.exist?(file) && Time.now - File.mtime(file) < ttl
+    rescue JSON::ParserError, SystemCallError
+      nil
+    end
+
+    # Writes beside the file and renames, so that another scan never reads half of it. The name is random, as two
+    # containers that share a cache can have the same process id. Not being able to keep it does not stop a scan.
+    def store(file, bytes)
+      part = "#{file}.#{SecureRandom.hex(4)}.part"
+      FileUtils.mkdir_p(File.dirname(file))
+      File.binwrite(part, bytes)
+      File.rename(part, file)
+    rescue SystemCallError
+      FileUtils.rm_f(part)
     end
 
     def post_json(url, body, headers: {}, tries: 4)

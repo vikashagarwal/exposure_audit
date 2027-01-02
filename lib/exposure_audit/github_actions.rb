@@ -28,8 +28,8 @@ module ExposureAudit
     end
 
     def advisories
-      file = Http.cache_file(LIST_URL)
-      return JSON.parse(File.read(file, encoding: "UTF-8")) if File.exist?(file) && Time.now - File.mtime(file) < CACHE_TTL
+      kept = Http.cached(LIST_URL, CACHE_TTL)
+      return kept if kept
 
       bytes = Http.get_bytes(LIST_URL, max_bytes: MAX_ZIP)
       raise Error, "OSV.dev's list of GitHub Actions advisories was not found" unless bytes
@@ -37,8 +37,7 @@ module ExposureAudit
       list = unzip(bytes).map { |text| JSON.parse(text) }.reject { |v| v["withdrawn"] }
       raise Error, "OSV.dev's list of GitHub Actions advisories is empty" if list.empty?
 
-      FileUtils.mkdir_p(Http::CACHE_DIR)
-      File.binwrite(file, JSON.generate(list))
+      Http.store(Http.cache_file(LIST_URL), JSON.generate(list))
       list
     rescue JSON::ParserError, Zlib::Error => e
       raise Error, "OSV.dev's list of GitHub Actions advisories could not be read (#{e.class})"

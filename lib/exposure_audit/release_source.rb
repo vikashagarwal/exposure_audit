@@ -116,15 +116,15 @@ module ExposureAudit
     # Names of a public repository's tags, asked for as `git ls-remote --tags` does, without needing git. Kept for
     # a day.
     def tags(url, fresh: false)
-      file = Http.cache_file("#{url} tags")
-      return JSON.parse(File.read(file, encoding: "UTF-8")) if !fresh && File.exist?(file) && Time.now - File.mtime(file) < 86_400
+      key = "#{url} tags"
+      kept = fresh ? nil : Http.cached(key, 86_400)
+      return kept if kept
 
       body = "#{packet("command=ls-refs\n")}0001#{packet("ref-prefix refs/tags/\n")}0000"
       bytes = Http.get_bytes("#{url}/git-upload-pack", max_bytes: MAX_BYTES, body: body,
                                                        headers: { "Git-Protocol" => "version=2", "Content-Type" => "application/x-git-upload-pack-request" })
       list = bytes ? parse(bytes) : []
-      FileUtils.mkdir_p(Http::CACHE_DIR)
-      File.binwrite(file, JSON.generate(list))
+      Http.store(Http.cache_file(key), JSON.generate(list))
       list
     end
 

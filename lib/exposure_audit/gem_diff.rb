@@ -218,15 +218,13 @@ module ExposureAudit
 
     # .gem files never change once pushed, so they are kept in the cache for good.
     def fetch(name, version)
-      dir = File.join(Http::CACHE_DIR, "gems")
-      file = File.join(dir, "#{name}-#{version}.gem".gsub(/[^A-Za-z0-9._-]/, "_"))
+      file = File.join(Http::CACHE_DIR, "gems", "#{name}-#{version}.gem".gsub(/[^A-Za-z0-9._-]/, "_"))
       return File.binread(file) if File.exist?(file)
 
       bytes = Http.get_bytes(format(DOWNLOAD, name, version), max_bytes: MAX_BYTES)
       raise Error, "#{name} #{version} is not on rubygems.org" unless bytes
 
-      FileUtils.mkdir_p(dir)
-      File.binwrite(file, bytes)
+      Http.store(file, bytes)
       bytes
     end
 
